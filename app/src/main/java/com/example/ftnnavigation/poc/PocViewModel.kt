@@ -11,6 +11,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -47,6 +48,7 @@ import com.example.ftnnavigation.departure.floorText
 import com.example.ftnnavigation.departure.placeLocationText
 import com.example.ftnnavigation.events.PlaceOptions
 import com.example.ftnnavigation.graph.BuildingGraph
+import com.example.ftnnavigation.graph.EdgePoint
 import com.example.ftnnavigation.graph.MatchedPosition
 import com.example.ftnnavigation.graph.AmfPlan
 import com.example.ftnnavigation.graph.IndoorBuilding
@@ -72,8 +74,12 @@ import com.example.ftnnavigation.settings.AppSettings
 import com.example.ftnnavigation.settings.FloorChange
 import com.example.ftnnavigation.settings.roundStepLength
 import com.example.ftnnavigation.settings.snapStepLength
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -172,6 +178,66 @@ private val GPS_START_TYPES = setOf(NodeType.STAZA, NodeType.ULAZ)
 
 /** Manja gužva na ruti se ne piše u baneru. */
 private const val MIN_CROWD_PERCENT = 5
+
+/** Odakle kreće ruta ([RouteInput]) - vrednosti uzete iz stanja i lokatora na glavnoj niti. */
+private sealed interface RouteFrom {
+    /** Na stepeništu ili u prolazu: čvorovi ka kojima korisnik ide; [landingAheadFloor] - [PdrLocator.landingAheadFloor]. */
+    data class Nodes(val ids: List<String>, val landingAheadFloor: Int?) : RouteFrom
+
+    /** Pozicija zalepljena za ivicu grafa. */
+    data class Match(val point: EdgePoint) : RouteFrom
+
+    /** Tačka na planu mesta (relativno); [onCampus] - kreće sa staze ili ulaza ([GPS_START_TYPES]). */
+    data class Position(val buildingId: String, val floor: Int, val x: Float, val y: Float, val onCampus: Boolean) : RouteFrom
+
+    /** Bez pozicije i GPS-a: glavni ulaz NB-a. */
+    data object Entrance : RouteFrom
+}
+
+/** Sve od čega zavisi ruta na Mapi; isti ulaz - ista ruta ([computeRoute]). */
+private data class RouteInput(
+    val graph: BuildingGraph,
+    val targets: List<String>,
+    /** Prvo do najbližeg od ovih (izlazi zgrade odredišta u kojoj je korisnik), pa tek ako puta nema - do [targets]. */
+    val exits: List<String>,
+    val floorChange: FloorChange,
+    val crowd: Map<String, Double>,
+    val from: RouteFrom,
+)
+
+/** Ruta po [input] - bez stanja, sme van glavne niti (graf je nepromenljiv). */
+private fun computeRoute(input: RouteInput): Route? =
+    input.exits.takeIf { it.isNotEmpty() }?.let { routeToNearest(input, it) } ?: routeToNearest(input, input.targets)
+
+/**
+ * Ruta do najbližeg od čvorova [nodeIds] ([routeVia]), uz prednost bližem stepeništu ili liftu ([preferNearerVertical]): uz
+ * svaku rutu koja menja sprat i ruta bez njenog prvog stepeništa/lifta. Uz "Najbrže" samo najbrža.
+ */
+private fun routeToNearest(input: RouteInput, nodeIds: List<String>): Route? {
+    if (input.floorChange == FloorChange.NAJBRZE) return nodeIds.mapNotNull { routeVia(input, it) }.minByOrNull { it.durationSec }
+    val profile = input.floorChange.profile
+    return routeWithNearerVertical(input.graph, nodeIds, profile.uncommonVerticals + profile.uncommonTransitVerticals) { id, excluded ->
+        routeVia(input, id, excluded)
+    }
+}
+
+/** Ruta do čvora [nodeId] od mesta polaska ([RouteInput.from]), bez stepeništa/liftova [excluded] ([RoutingProfile.excludedVerticals]). */
+private fun routeVia(input: RouteInput, nodeId: String, excluded: Set<String> = emptySet()): Route? {
+    val graph = input.graph
+    return routeOrFallback(input.floorChange.profile.copy(buildingCrowd = input.crowd, excludedVerticals = excluded)) { profile ->
+        when (val from = input.from) {
+            is RouteFrom.Nodes -> from.ids.mapNotNull { graph.route(it, nodeId, profile) }
+                .let { routes -> routes.filterNot { backtracksToLanding(graph, it, from.landingAheadFloor) }.ifEmpty { routes } }
+                .minByOrNull { it.durationSec }
+            is RouteFrom.Match -> graph.routeFrom(from.point, nodeId, profile)
+            is RouteFrom.Position -> graph.routeFrom(
+                from.buildingId, from.floor, from.x, from.y, nodeId, profile,
+                startTypes = GPS_START_TYPES.takeIf { from.onCampus },
+            )
+            RouteFrom.Entrance -> graph.route(NbPlan.ENTRANCE_ID, nodeId, profile)
+        }
+    }
+}
 
 /** Vibracija uz pitanje za lift (telefon je u vožnji možda u džepu): dva kratka. */
 private val LIFT_VIBRATION = longArrayOf(0, 150, 120, 150)
@@ -418,21 +484,39 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Ulaz za [route] - sve od čega ruta zavisi; null bez odredišta, za plan dana i dok se graf učitava. Ruta se računa samo kad se
+     * ovo promeni, i van glavne niti ([computedRoute]).
+     */
+    private val routeInput: RouteInput? by derivedStateOf {
+        if (plan != null) return@derivedStateOf null
+        val target = target ?: return@derivedStateOf null
+        val graph = graph ?: return@derivedStateOf null
+        // Odredište je zgrada u kojoj je korisnik (pozicija na njenom planu): do najbližeg izlaza ([buildingExits]).
+        val inside = state.rawPosition != null && !state.pdrPlace.isCampus && state.pdrPlace.buildingId == target.building?.id
+        val exits = if (target.isBuilding && inside) buildingExits(graph, target.node.buildingId).map { it.id } else emptyList()
+        currentRouteInput(listOf(target.node.id), exits)
+    }
+
+    /** Poslednja izračunata ruta i ulaz za koji je računata ([routeInput]). */
+    private var computedRoute by mutableStateOf<Pair<RouteInput, Route?>?>(null)
+
+    /**
      * Ruta do odredišta: od pozicije na grafu (kroz bolji kraj njene ivice), od GPS lokacije (preko
-     * najbliže staze ili ulaza), inače od glavnog ulaza. Ponovo se računa pri svakom koraku i
-     * lokaciji - graf je mali, A* traje ispod milisekunde. Promena sprata po podešavanju ([floorChange]); gde po
+     * najbliže staze ili ulaza), inače od glavnog ulaza. Promena sprata po podešavanju ([floorChange]); gde po
      * njemu puta nema, ruta bez izbegavanja ([Route.fallback] - baner to piše).
+     *
+     * Računa se van glavne niti, samo kad se promeni [routeInput] (teren 27.11.2026, "Mapa je počela da laguje", korisnik 29.11.:
+     * "pomeranje i zum ... posle dodira na obaveštenje"): do tada je bila `derivedStateOf` koji je čitao GPS i celo stanje, pa se na
+     * glavnoj niti računala pri svakoj GPS lokaciji (1/s) i promeni stanja i kad se početak nije menjao - uz "Uobičajeno" više A*
+     * pretraga, na telefonu ~0,3-0,6 s ("Skipped 30-58 frames" svake 0,5-2 s, profil: 8,7 s od 25 s na glavnoj niti). Dok se ruta
+     * do novog odredišta računa (deo sekunde) - null, ne stara ruta.
      */
     val route: Route? by derivedStateOf {
         val plan = plan
         // Plan dana: ruta sa mesta prethodne stavke (izračunata pri otvaranju), ne od pozicije.
         if (plan != null) return@derivedStateOf plan.leg.route
-        val target = target ?: return@derivedStateOf null
-        // Odredište je zgrada u kojoj je korisnik (pozicija na njenom planu): do najbližeg izlaza ([buildingExits]).
-        val graph = graph
-        val inside = state.rawPosition != null && !state.pdrPlace.isCampus && state.pdrPlace.buildingId == target.building?.id
-        val exits = if (graph != null && target.isBuilding && inside) buildingExits(graph, target.node.buildingId) else emptyList()
-        (if (exits.isNotEmpty()) routeToNearest(exits.map { it.id }) else null) ?: routeTo(target.node.id)
+        val input = routeInput ?: return@derivedStateOf null
+        computedRoute?.takeIf { (done, _) -> done.targets == input.targets && done.exits == input.exits }?.second
     }
 
     /** Plan dana na Mapi: rute dana redom, prikazana je jedna; null - Mapa prikazuje rutu do [destination]. */
@@ -486,22 +570,14 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     val hereBuildingId: String?
         get() = state.pdrPlace.building?.buildingId?.takeIf { state.rawPosition != null } ?: currentBuilding?.id
 
-    /** Ruta do čvora [nodeId] odakle kreće i ruta na Mapi ([routeStart]); null dok se graf učitava ili puta nema. */
-    fun routeTo(nodeId: String): Route? = routeToNearest(listOf(nodeId))
+    /** Ruta do čvora [nodeId] odakle kreće i ruta na Mapi ([routeStart]); null dok se graf učitava ili puta nema. Računa se odmah. */
+    fun routeTo(nodeId: String): Route? = currentRouteInput(listOf(nodeId))?.let(::computeRoute)
 
     /**
-     * Ruta do najbližeg od čvorova [nodeIds] ([routeVia]), uz prednost bližem stepeništu ili liftu ([preferNearerVertical]): uz
-     * svaku rutu koja menja sprat i ruta bez njenog prvog stepeništa/lifta. Uz "Najbrže" samo najbrža.
+     * Ulaz za rutu do [targets] (ili prvo do najbližeg od [exits]) iz trenutnog stanja: mesto polaska ([routeStart]), podešavanje sprata,
+     * gužva. Čita stanje (i lokator) - samo na glavnoj niti.
      */
-    private fun routeToNearest(nodeIds: List<String>): Route? {
-        val graph = graph ?: return null
-        if (floorChange == FloorChange.NAJBRZE) return nodeIds.mapNotNull { routeVia(it) }.minByOrNull { it.durationSec }
-        val profile = floorChange.profile
-        return routeWithNearerVertical(graph, nodeIds, profile.uncommonVerticals + profile.uncommonTransitVerticals, ::routeVia)
-    }
-
-    /** Ruta do čvora [nodeId] od mesta polaska ([routeStart]), bez stepeništa/liftova [excluded] ([RoutingProfile.excludedVerticals]). */
-    private fun routeVia(nodeId: String, excluded: Set<String> = emptySet()): Route? {
+    private fun currentRouteInput(targets: List<String>, exits: List<String> = emptyList()): RouteInput? {
         val graph = graph ?: return null
         val campus = campus ?: return null
         val match = state.shownMatch
@@ -510,25 +586,19 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
         val place = state.pdrPlace
         // Na stepeništu i u prolazu ruta kreće od čvora ka kome korisnik ide (ne vraća ga nazad niz krak / kroz prolaz).
         val starts = locator?.routeStarts()?.takeIf { raw != null }.orEmpty()
-        return routeOrFallback(floorChange.profile.copy(buildingCrowd = crowdNow, excludedVerticals = excluded)) { profile ->
-            when {
-                starts.isNotEmpty() -> starts.mapNotNull { graph.route(it.id, nodeId, profile) }
-                    .let { routes -> routes.filterNot { locator?.backtracksToLanding(it) == true }.ifEmpty { routes } }
-                    .minByOrNull { it.durationSec }
-                match != null -> graph.routeFrom(match.point, nodeId, profile)
-                raw != null -> graph.routeFrom(
-                    place.buildingId, place.floor, raw.x, raw.y, nodeId, profile,
-                    startTypes = GPS_START_TYPES.takeIf { place.isCampus },
-                )
-                gps != null -> graph.routeFrom(
-                    CAMPUS_ID, 0,
-                    (gps.point.x / campus.widthM).toFloat(), (gps.point.y / campus.heightM).toFloat(),
-                    nodeId, profile,
-                    startTypes = GPS_START_TYPES,
-                )
-                else -> graph.route(NbPlan.ENTRANCE_ID, nodeId, profile)
-            }
+        val from = when {
+            starts.isNotEmpty() -> RouteFrom.Nodes(starts.map { it.id }, locator?.landingAheadFloor())
+            match != null -> RouteFrom.Match(match.point)
+            raw != null -> RouteFrom.Position(place.buildingId, place.floor, raw.x, raw.y, place.isCampus)
+            // Zaokruženo na metar: GPS se javlja svake sekunde i kad korisnik stoji - ruta se ne računa iznova za pomak od par cm.
+            gps != null -> RouteFrom.Position(
+                CAMPUS_ID, 0,
+                (gps.point.x.roundToInt() / campus.widthM).toFloat(), (gps.point.y.roundToInt() / campus.heightM).toFloat(),
+                onCampus = true,
+            )
+            else -> RouteFrom.Entrance
         }
+        return RouteInput(graph, targets, exits, floorChange, crowdNow, from)
     }
 
     init {
@@ -663,7 +733,10 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
      * prebacivati odmah na krajnji ekran"). Bez pozicije (ruta od glavnog ulaza) - mesto odredišta, kao ranije.
      */
     private fun showRouteStart() {
-        val start = route?.nodes?.firstOrNull()?.takeIf { routeStart != RouteStart.ENTRANCE }
+        // Odmah posle izbora ruta na Mapi ([route]) se tek računa - ovde jednom na glavnoj niti (i Mapa je odmah ima).
+        val start = routeInput?.takeIf { routeStart != RouteStart.ENTRANCE }?.let { input ->
+            computeRoute(input).also { computedRoute = input to it }
+        }?.nodes?.firstOrNull()
         showPlace(start ?: target?.node ?: return)
     }
 
@@ -1036,5 +1109,15 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
             applyHeadingCorrection = state.applyHeadingCorrection,
         )
         lastAzimuthDeg?.let(::onHeading)
+    }
+
+    // Na kraju klase: viewModelScope (Main.immediate) prvi put čita [routeInput] odmah, još u konstruktoru - sva stanja koja čita moraju
+    // već biti napravljena (vidi [minute]).
+    init {
+        viewModelScope.launch {
+            snapshotFlow { routeInput }.distinctUntilChanged().conflate().collect { input ->
+                computedRoute = input?.let { it to withContext(Dispatchers.Default) { computeRoute(it) } }
+            }
+        }
     }
 }

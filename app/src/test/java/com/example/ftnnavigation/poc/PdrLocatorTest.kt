@@ -2123,6 +2123,41 @@ class PdrLocatorTest {
     }
 
     /**
+     * Teren 27.11.2026 (hod-20261127-100726, 277-305 s, Kula -> Biblioteka, "5 m ispred"): na podestu znak 0,2-0,35 (nije ravan po
+     * [DESCENT_FLAT_SCORE]), pa je krak počeo odmah, a posle 5 od 13 gazišta tri koraka sa znakom −0,1..−0,7 su uzeta za "sišao ranije" - izlazak
+     * u 293,6 s, tačka 9 m iza vrata Biblioteke kad je korisnik stigao do njih. Iz trema krak ide do kraja.
+     */
+    @Test
+    fun kulaToAmf_throughPorch_middleFlightNotCutShortByFlatGait() {
+        val recorded = timedSteps(
+            """
+            343|0.80|-0.16|277.36 345|0.82|-0.36|277.82 343|0.82|-0.23|278.15 345|0.82|0.31|278.70 349|0.82|0.34|279.24
+            349|0.82|0.25|279.78 357|0.82|0.49|280.33 4|0.82|0.31|280.88 4|0.82|0.12|281.43 358|0.82|0.32|282.00
+            346|0.79|0.64|282.54 340|0.79|0.32|283.10 339|0.79|0.60|283.64 345|0.79|0.16|284.18 348|0.79|0.15|284.75
+            347|0.79|0.19|285.31 343|0.79|0.72|285.84 347|0.79|0.31|286.40 351|0.79|0.29|286.97 353|0.79|0.21|287.51
+            355|0.79|0.09|288.08 356|0.79|0.23|288.64 358|0.79|0.27|289.18 356|0.79|0.37|289.76 353|0.79|0.13|290.32
+            351|0.35|-0.08|290.90 351|0.70|-0.10|291.51 349|0.79|-0.65|292.41 344|0.79|0.15|292.97 338|0.79|-0.16|293.63
+            335|0.79|0.23|294.23 338|0.79|-0.02|294.89 345|0.79|0.13|295.48 347|0.79|0.31|296.10 347|0.79|0.57|296.76
+            350|0.79|0.10|297.48 353|0.73|0.04|298.13 356|0.79|-0.07|298.83 354|0.79|0.33|299.57 348|0.79|0.32|300.31
+            349|0.79|0.09|300.84 4|0.53|0.36|301.38 17|0.79|-0.02|302.14 19|0.19|-0.79|302.97 17|0.46|-1.61|303.78
+            18|0.22|-0.78|304.72
+            """,
+        )
+        val (x, y) = graph.placement("KULA").toRelative(PointM(385.12, 133.54))
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply {
+            setPosition(PdrPlace("KULA", 0), Offset(x, y), measure = false)
+            destination = PdrPlace("AMF", -1)
+        }
+        for (s in recorded) {
+            locator.walk(if (s.timeS >= 282.0) "AMF" else "KULA", s)
+            if (s.timeS in 293.0..296.5) assertTrue("${s.timeS}: na kraku", locator.onStairs)
+        }
+        assertEquals(PdrPlace("AMF", -1), locator.place)
+        // Korisnik je "Ovde sam" dodirnuo na vratima Biblioteke (307,5 s).
+        assertTrue(distance(locator.position(), graph.position(node("AMF-m1-H257_154"))) < 4.0)
+    }
+
+    /**
      * Teren 25.11.2026 (hod-20261125-153900, 688-713 s, A2 -> Biblioteka): AMF S1 levim bočnim krakom, tačka je krak završila 4 koraka pre
      * korisnika (znak 0,7-1,1) i izašla u trem ka Kuli, pa se na podest vratila tek 10 s kasnije. Znak stepenica je drži na kraju kraka.
      */
@@ -2593,6 +2628,28 @@ class PdrLocatorTest {
         )
         val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths)
         locator.setPosition(PdrPlace("MI", 0), Offset(0.47034f, 0.80308f), measure = false)
+        val reasons = recorded.mapNotNull { locator.walk("MI", it) }
+        assertTrue("$reasons na ${locator.place}", locator.place.isCampus)
+    }
+
+    /**
+     * Teren 27.11.2026 (hod-20261127-100726, 785-792 s, mi-out "malo je duže trebalo da tačka izađe"): "Ovde sam" u hodniku predvorja (x 394),
+     * pa pravo niz hodnik i kroz predvorje napolje (155-187°). Ulaz je bio na OSM tački (434, -508), 2,9 m u stranu, pa je put do vrata skretao
+     * za 90° na (405, -540) - tačka je tu stajala 15 s, izašla tek po GPS-u (807 s). Sada je ulaz pravo ispred hodnika (vrata sa
+     * evakuacionog plana).
+     */
+    @Test
+    fun miMainEntrance_straightDownTheLobbyCorridor_leavesBuilding() {
+        val recorded = timedSteps(
+            """
+            187|0.82|-0.46|785.26 177|0.82|-0.63|785.88 171|0.82|-0.38|786.56 168|0.60|-0.80|787.23 160|0.82|-0.82|787.69
+            150|0.39|-0.90|788.17 157|0.76|-1.54|788.47 166|0.82|-0.11|788.96 159|0.82|-0.01|789.61 165|0.82|0.10|790.20
+            171|0.82|-0.10|790.77 170|0.82|-0.10|791.34 164|0.82|-0.02|791.94 154|0.37|-0.09|792.48 160|0.82|-|793.10
+            160|0.82|-|793.55
+            """,
+        )
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths)
+        locator.setPosition(PdrPlace("MI", 0), Offset(0.46102f, 0.83077f), measure = false)
         val reasons = recorded.mapNotNull { locator.walk("MI", it) }
         assertTrue("$reasons na ${locator.place}", locator.place.isCampus)
     }

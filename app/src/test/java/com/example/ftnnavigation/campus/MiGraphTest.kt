@@ -30,7 +30,10 @@ class MiGraphTest {
 
     private fun room(name: String) = checkNotNull(graph.room(name)) { name }
 
-    /** Glavni ulaz (portirnica) je OSM ulaz MI; zgrada više nije jedan čvor K-Z-MI. */
+    /**
+     * Glavni ulaz (portirnica) je kod OSM ulaza MI; zgrada više nije jedan čvor K-Z-MI. Od 29.11.2026 je ulaz pravo ispred hodnika predvorja
+     * (vrata na evakuacionom planu), 2,9 m od OSM tačke (do tada 0).
+     */
     @Test
     fun mainEntrance_matchesOsmEntrance() {
         assertEquals(MiPlan.ENTRANCE_ID, mi.entranceId)
@@ -38,7 +41,7 @@ class MiGraphTest {
         assertNull(graph.node("K-Z-MI"))
         val a = graph.position(graph.node("K-U-MI-1")!!)
         val b = graph.position(graph.node(MiPlan.ENTRANCE_ID)!!)
-        assertTrue(hypot(a.x - b.x, a.y - b.y) < 2.0)
+        assertTrue(hypot(a.x - b.x, a.y - b.y) < 3.5)
     }
 
     /** Sve je dostižno iz NB-a, i "ostrva" I sprata u krilima V i G (svojim stepeništem iz prizemlja). */

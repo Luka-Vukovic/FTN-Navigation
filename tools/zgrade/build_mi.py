@@ -28,7 +28,10 @@ BUILDING = "MI"
 FLOORS = [0, 1]
 WALL = (-135, -1124, 1014, -507)
 PORCH = rect_poly(397, -576, 471, -507)  # predvorje glavnog ulaza (OSM)
-ENTRANCE = (434, -508)
+# Ulaz pravo ispred hodnika predvorja (x 405 - vrata na evakuacionom planu su na x 404,5, mi_geometry.ENTRANCE_0), na spoljnoj ivici OSM
+# predvorja. Do 29.11.2026 na OSM tački ulaza (434, -508), 2,9 m u stranu: teren 27.11.2026 (izlazak iz MI) korisnik je hodnikom izašao
+# pravo kroz predvorje, a tačka je 15 s stajala na uglu (405, -540) jer je put do vrata skretao za 90°. OSM tačka (K-U-MI-1) ostaje.
+ENTRANCE = (405, -508)
 CAMPUS_LINKS = [("K-U-MI-1", "MI-0-ULAZ")]
 
 ROOMS = {0: m.ROOMS_0, 1: m.ROOMS_1}
@@ -119,7 +122,7 @@ PATHS = {
         # Predvorje, pored portirnice. Završava se pre ulaza: ulaz se kači na kraj ivicom ka vratima. Do 26.11.2026 je putanja išla do
         # same tačke ulaza - čvor hodnika na istom mestu kao ULAZ (ivica dužine 0), pa izlazak kroz spoljna vrata nije znao pravac kroz zid
         # (teren 26.11.2026: "Zaglavila se tačka, neće da izađe").
-        [(405, BAR), (405, -540), (434, -540)],
+        [(405, BAR), (405, -540)],
         [(378, BAR), (378, -617), (290.75, -617)],  # kroz sobe 13 i 12 do 11
         [(895, BAR), (895, -622), (910, -622)],  # mali hol južnog reda
         [(952, BAR), (952, -622), (975, -622)],  # istočni hol, kroz sobu 27 do 28

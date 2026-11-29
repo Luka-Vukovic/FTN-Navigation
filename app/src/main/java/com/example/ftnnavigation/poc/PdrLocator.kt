@@ -943,6 +943,16 @@ sealed interface HeadingCheck {
 }
 
 /**
+ * Ruta koja odmah silazi krakom u prolaz sa međupodesta sprata [landingAheadFloor] ([PdrLocator.landingAheadFloor]) - vidi
+ * [PdrLocator.backtracksToLanding]. Bez stanja lokatora, za računanje rute van glavne niti.
+ */
+internal fun backtracksToLanding(graph: BuildingGraph, route: Route, landingAheadFloor: Int?): Boolean {
+    landingAheadFloor ?: return false
+    val (first, second) = route.nodes.takeIf { it.size >= 2 } ?: return false
+    return first.floor != landingAheadFloor && second.type == NodeType.PROLAZ && graph.edge(first.id, second.id)?.steps == true
+}
+
+/**
  * Gde je korisnik: PDR na planu sprata zgrade (map-matching na graf) ili na kampusu (koraci + GPS), sa
  * prelazima između njih:
  * - kampus -> zgrada: tačka uđe u obris zgrade sa planom blizu njenog ulaza -> čvor ulaza u zgradi;
@@ -1727,11 +1737,16 @@ class PdrLocator(
      * na kraku naviše iz prizemlja ruta je kretala sa I sprata - "Niz stepenice do podesta · pa desno u prolaz" ("aplikacija mi je rekla
      * da idem na F-blok I"), jer je put od dna kraka naniže I sprata do pasarele isto dug kao put sa prizemlja uz krak.
      */
-    fun backtracksToLanding(route: Route): Boolean {
-        val c = climb ?: return false
-        if (pathOf(c) == null || c.changedInLeg || (c.part != ClimbPart.FIRST && c.part != ClimbPart.LANDING)) return false
-        val (first, second) = route.nodes.takeIf { it.size >= 2 } ?: return false
-        return first.floor != place.floor && second.type == NodeType.PROLAZ && graph.edge(first.id, second.id)?.steps == true
+    fun backtracksToLanding(route: Route): Boolean = backtracksToLanding(graph, route, landingAheadFloor())
+
+    /**
+     * Sprat čiji je međupodest još ispred korisnika (prvi krak sa njega, pre okreta) - za [backtracksToLanding]; null - nije tako. Ruta na
+     * Mapi se računa van glavne niti (29.11.2026), pa se stanje lokatora uzima unapred.
+     */
+    fun landingAheadFloor(): Int? {
+        val c = climb ?: return null
+        if (pathOf(c) == null || c.changedInLeg || (c.part != ClimbPart.FIRST && c.part != ClimbPart.LANDING)) return null
+        return place.floor
     }
 
     /** Smer za prikaz, u odnosu na "gore" plana mesta. */
@@ -3609,8 +3624,11 @@ class PdrLocator(
                         // podest sprata, hodnik; posle prvog podest sa prolazom pravo - AMF S1 trem ka Kuli, 04.10.2026); na
                         // poslednjem kraku i dalje liče na stepenice - krak je duži nego što se računa, još ne izlazi.
                         // Ne sa pasarele niz krak F-bloka: znak na njemu je bio ravan svih 13 gazišta (teren 25.11.2026).
+                        // Ni iz trema niz srednji krak AMF S1 (rano "sišao" je samo za krak bez prolaza): teren 27.11.2026 (Kula -> trem ->
+                        // Biblioteka) tri koraka sa znakom −0,1..−0,7 posle 5 od 13 gazišta - izlazak, tačka 9 m iza vrata Biblioteke
+                        // ispred korisnika. U svih 6 silazaka trem -> AMF −1 sa oznakom kod Biblioteke tačka je bila ispred (2,7-10 m).
                         val gaitKnown = !c.fromPassage || c.stair.key in PASSAGE_HOLD_STAIRS
-                        if (c.progress < 1.0 && c.progress >= DESCENT_FLAT_MIN_PROGRESS && gaitKnown && gaitBelow(c, DESCENT_FLAT_SCORE)) {
+                        if (c.progress < 1.0 && c.progress >= DESCENT_FLAT_MIN_PROGRESS && !c.fromPassage && gaitBelow(c, DESCENT_FLAT_SCORE)) {
                             c.progress = 1.0
                             c.straight = EXIT_OVERFLOW_STEPS - 1
                         } else if (c.part == ClimbPart.SECOND && c.progress >= 1.0 && gaitKnown && c.extraTreads < DESCENT_EXTRA_TREADS &&
