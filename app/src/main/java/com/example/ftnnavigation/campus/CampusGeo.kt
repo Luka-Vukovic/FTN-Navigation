@@ -48,6 +48,27 @@ fun CampusBuilding.distanceToWallM(p: PointM): Double =
         ring.indices.minOf { i -> segmentDistance(p, ring[i], ring[(i + 1) % ring.size]) }
     } ?: Double.POSITIVE_INFINITY
 
+/** Najveća udaljenost od zida unutar obrisa ([distanceToWallM]) u metrima - mreža tačaka na [stepM]; 0 bez obrisa. */
+fun CampusBuilding.maxDepthM(stepM: Double = 0.5): Double {
+    if (outline.size < 3) return 0.0
+    val x0 = outline.minOf { it[0].toDouble() }
+    val x1 = outline.maxOf { it[0].toDouble() }
+    val y0 = outline.minOf { it[1].toDouble() }
+    val y1 = outline.maxOf { it[1].toDouble() }
+    var best = 0.0
+    var x = x0
+    while (x <= x1) {
+        var y = y0
+        while (y <= y1) {
+            val p = PointM(x, y)
+            if (contains(p)) best = maxOf(best, distanceToWallM(p))
+            y += stepM
+        }
+        x += stepM
+    }
+    return best
+}
+
 // Ray casting: broj preseka polu-prave ka istoku sa ivicama prstena.
 private fun ringContains(ring: List<CampusPoint>, p: PointM): Boolean {
     var inside = false

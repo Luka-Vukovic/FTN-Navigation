@@ -109,8 +109,11 @@ class ItcGraphTest {
     fun lift_basementToThird_stairsToFourth() {
         val liftFloors = graph.nodes.filter { it.buildingId == ItcPlan.BUILDING_ID && it.type == NodeType.LIFT }.map { it.floor }
         assertEquals(listOf(-1, 0, 1, 2, 3), liftFloors.sorted())
-        val stairFloors = graph.nodes.filter { it.buildingId == ItcPlan.BUILDING_ID && it.type == NodeType.STEPENISTE }.map { it.floor }
-        assertEquals(ItcPlan.FLOORS.toList(), stairFloors.sorted())
+        // Od 30.11.2026 stepenište ima krakove: na spratu dno kraka naviše (S) i naniže (S-D) - suteren samo S, IV samo S-D.
+        val stairNodes = graph.nodes.filter { it.buildingId == ItcPlan.BUILDING_ID && it.type == NodeType.STEPENISTE }
+        assertEquals(ItcPlan.FLOORS.toList(), stairNodes.map { it.floor }.distinct().sorted())
+        assertEquals(listOf("ITC-m1-S"), stairNodes.filter { it.floor == -1 }.map { it.id })
+        assertEquals(listOf("ITC-4-S-D"), stairNodes.filter { it.floor == 4 }.map { it.id })
         val noStairs = routeOrFallback(RoutingProfile(avoidStairs = true)) { graph.route(ItcPlan.ENTRANCE_ID, room("ITCA1").id, it) }!!
         assertTrue(noStairs.nodes.none { it.type == NodeType.STEPENISTE })
         // Na IV sprat samo stepenicama - ruta uz napomenu.

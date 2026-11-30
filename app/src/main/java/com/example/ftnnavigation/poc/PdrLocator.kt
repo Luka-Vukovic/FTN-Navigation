@@ -3,10 +3,12 @@ package com.example.ftnnavigation.poc
 import androidx.compose.ui.geometry.Offset
 import com.example.ftnnavigation.campus.BuildingDetector
 import com.example.ftnnavigation.campus.CAMPUS_ID
+import com.example.ftnnavigation.campus.CampusBuilding
 import com.example.ftnnavigation.campus.CampusData
 import com.example.ftnnavigation.campus.GpsFix
 import com.example.ftnnavigation.campus.contains
 import com.example.ftnnavigation.campus.distanceToWallM
+import com.example.ftnnavigation.campus.maxDepthM
 import com.example.ftnnavigation.graph.BuildingGraph
 import com.example.ftnnavigation.graph.EdgePoint
 import com.example.ftnnavigation.graph.EdgeType
@@ -228,9 +230,24 @@ private const val ENTRY_ALONG_WALL_DEG = 60.0
  * Napolju, a tačka ovoliko duboko u obrisu zgrade sa planom [DEEP_STEPS] koraka zaredom -> u zgradi je, iako ulaz nije
  * prepoznat: na najbliži hodnik sprata ulaza. Teren 09.10.2026 uveče, NTP: posle vraćenog ulaska tačka je ~10 m od
  * glavnog ulaza (greška smera uz zid), pa je kroz hol išla "napolju" do 22 m u obrisu. GPS je istog dana korisnika koji
- * ide spolja uz zid držao do 11,6 m u obrisu - zato tek 15 m (važi samo za veće zgrade: NTP, MI, AMF).
+ * ide spolja uz zid držao do 11,6 m u obrisu - zato tek 15 m.
+ *
+ * Toliko duboko se može samo u NTP-u (najveća dubina obrisa 29,8 m; MI 12,5, AMF 13,9, NB 10,6, ITC 7,4 m). Posle vraćenog ulaska
+ * ([PlaceReason.NIJE_USAO]) u istu zgradu prag je zato [DEEP_INSIDE_FRACTION] najveće dubine obrisa, bar [DEEP_INSIDE_MIN_M] (NTP 15,
+ * AMF 8,3, MI 7,5, NB 6,4, ostale 6 m) - korisnik je bio na njenim vratima. Teren 30.11.2026, MI (glavni ulaz, LG 002 -> MI D5):
+ * ulazak je okinuo na vratima, a prvih ~9 koraka u predvorju išlo je ~70° pored (i GPS je bio 8-10 m istočno) - provera "hod uz
+ * zid" ga je vratila napolje, pa je tačka 65 s išla "napolju" kroz zgradu, 6-10 m u obrisu MI, do "Ovde sam" ("mapa nije prešla
+ * u unutrašnjost MI"). Uvek (bez vraćenog ulaska) niži prag ne sme: 10.11.2026 je GPS korisnika ispred NB-a držao 5-7 m u obrisu, a
+ * tačku do 10 m - lažan ulazak 40 s pre vrata (replay).
  */
 private const val DEEP_INSIDE_M = 15.0
+
+private const val DEEP_INSIDE_FRACTION = 0.6
+
+private const val DEEP_INSIDE_MIN_M = 6.0
+
+/** Niži prag "duboko u obrisu" posle vraćenog ulaska važi dok je tačka do ovoliko od tog ulaza. */
+private const val REJECTED_DEEP_RADIUS_M = 30.0
 
 private const val DEEP_STEPS = 3
 
@@ -1221,14 +1238,27 @@ class PdrLocator(
     private var rejectedEntrance: Node? = null
 
     /**
+     * Zgrada iz koje je ulazak vraćen ([PlaceReason.NIJE_USAO]) i njen ulaz (kampus): korisnik je bio na vratima, pa za nju važi niži
+     * prag "duboko u obrisu" ([deepInsideM]) dok je tačka do [REJECTED_DEEP_RADIUS_M] od tog ulaza i dok se mesto ne promeni.
+     */
+    private var rejectedEntry: Pair<String, Node>? = null
+
+    /**
      * Ulaz kroz koji je korisnik upravo izašao: kroz njega se ponovo ulazi samo po pravcu koraka, ne po tački u obrisu, dok
      * se tačka ne odmakne više od [ENTER_CANCEL_M]. Teren 10.10.2026, NTP: posle izlaska kroz glavni ulaz korisnik je stajao
      * ispred vrata (beleška, sitni koraci), GPS je tačku povukao u obris i 33 s posle izlaska ona je opet "ušla".
      */
     private var exitedEntrance: Node? = null
 
-    /** Uzastopni koraci napolju sa tačkom [DEEP_INSIDE_M] u obrisu zgrade sa planom. */
+    /** Uzastopni koraci napolju sa tačkom duboko ([deepInsideM]) u obrisu zgrade sa planom. */
     private var deepSteps = 0
+
+    private val deepInside = HashMap<String, Double>()
+
+    /** Prag "duboko u obrisu" zgrade [b] ([DEEP_INSIDE_M], [DEEP_INSIDE_FRACTION] najveće dubine obrisa, bar [DEEP_INSIDE_MIN_M]). */
+    private fun deepInsideM(b: CampusBuilding): Double = deepInside.getOrPut(b.id) {
+        (DEEP_INSIDE_FRACTION * b.maxDepthM()).coerceIn(DEEP_INSIDE_MIN_M, DEEP_INSIDE_M)
+    }
 
     /** Poslednji koraci napolju (jedinični pravci, metri kampusa) - za ulazak po pravcu koraka. */
     private val campusSteps = ArrayDeque<PointM>()
@@ -1937,6 +1967,7 @@ class PdrLocator(
         anchorPlace = null
         exitDetector = null
         rejectedEntrance = null
+        rejectedEntry = null
         exitedEntrance = null
         learnedCorridorBias = 0f
         corridorLearnedNs = null
@@ -4317,6 +4348,7 @@ class PdrLocator(
     private fun enterBuilding(stepM: Double): PlaceReason? {
         val p = meters(PdrPlace.CAMPUS, raw ?: return null)
         rejectedEntrance?.let { if (distance(graph.position(it), p) > ENTER_RADIUS_M) rejectedEntrance = null }
+        rejectedEntry?.let { (_, door) -> if (distance(graph.position(door), p) > REJECTED_DEEP_RADIUS_M) rejectedEntry = null }
         exitedEntrance?.let { if (distance(graph.position(it), p) > ENTER_CANCEL_M) exitedEntrance = null }
         enterFromDeepInside(p)?.let { return it }
         pendingEntry?.let { pending ->
@@ -4442,8 +4474,9 @@ class PdrLocator(
         if (headingFrozen && fix == null) return null
         val (buildingId, list) = entrances.entries.firstOrNull { (id, _) ->
             campus.building(id)?.let { b ->
-                b.contains(p) && b.distanceToWallM(p) >= DEEP_INSIDE_M &&
-                    (!headingFrozen || b.contains(fix!!.point) && b.distanceToWallM(fix.point) >= DEEP_INSIDE_M)
+                val deep = if (rejectedEntry?.first == id) deepInsideM(b) else DEEP_INSIDE_M
+                b.contains(p) && b.distanceToWallM(p) >= deep &&
+                    (!headingFrozen || b.contains(fix!!.point) && b.distanceToWallM(fix.point) >= deep)
             } == true
         } ?: run {
             deepSteps = 0
@@ -4451,6 +4484,7 @@ class PdrLocator(
         }
         if (++deepSteps < DEEP_STEPS) return null
         deepSteps = 0
+        rejectedEntry = null
         val trail = campusTrail.toList()
         val via = list.mapNotNull { entrance -> entryAlongTrail(entrance, trail, p) }.minByOrNull { it.second }
         if (via != null) {
@@ -4502,6 +4536,7 @@ class PdrLocator(
     }
 
     private fun enter(entrance: Entrance): PlaceReason {
+        rejectedEntry = null
         moveTo(entrance.inside)
         entryCheck = EntryCheck(entrance)
         return PlaceReason.ULAZ
@@ -4538,6 +4573,7 @@ class PdrLocator(
         }
         setAnchor(PdrPlace.CAMPUS, relative(PdrPlace.CAMPUS, walked))
         rejectedEntrance = check.entrance.outside
+        rejectedEntry = check.entrance.inside.buildingId to check.entrance.outside
         varianceM2 = KNOWN_VARIANCE_M2
         stepsSinceChange = 0
         return PlaceReason.NIJE_USAO

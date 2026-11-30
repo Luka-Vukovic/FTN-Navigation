@@ -843,6 +843,9 @@ private fun DrawScope.drawRoute(
             if (last > 0) {
                 backTo(last)?.forEach(::lineTo)
                 skip = last
+            } else if (nodes.getOrNull(1)?.takeIf { it.isHere() }?.let { startsBehind(here, first.toOffset(), it.toOffset(), tolerance) } == true) {
+                // Prvi čvor je iza tačke (na duži do drugog): linija od tačke pravo do drugog, ne nazad pa napred ([startsBehind]).
+                skip = 1
             }
         } else if (first != null && lead != null) {
             legOf(lead.id, first.id)?.map { it.toOffset() }?.let { line ->
@@ -879,7 +882,8 @@ private fun DrawScope.drawRoute(
             // Sledi krak, a linija je već na njegovoj liniji (traka ka bočnom kraku AMF S1 - pozicija ili vrata Čitaonice; čvor
             // promene sprata je račvanje iza): dalje krakom, ne nazad do čvora pa opet preko iste tačke.
             val leg = if (next != null && !next.isHere()) legOf(node.id, next.id) else null
-            val ahead = pen?.let { at -> leg?.let { legFromPosition(at, p, it.map { q -> q.toOffset() }) } }
+            val down = next != null && next.floor < node.floor
+            val ahead = pen?.let { at -> leg?.let { legAhead(at, p, it.map { q -> q.toOffset() }, down) } }
             if (ahead != null) {
                 ahead.forEach(::lineTo)
                 legDone = true

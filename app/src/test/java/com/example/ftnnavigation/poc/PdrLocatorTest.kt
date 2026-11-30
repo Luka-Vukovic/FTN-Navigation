@@ -6,6 +6,7 @@ import com.example.ftnnavigation.campus.CampusData
 import com.example.ftnnavigation.campus.GpsFix
 import com.example.ftnnavigation.campus.contains
 import com.example.ftnnavigation.campus.distanceToWallM
+import com.example.ftnnavigation.campus.maxDepthM
 import com.example.ftnnavigation.campus.seedGraph
 import com.example.ftnnavigation.graph.BuildingGraph
 import com.example.ftnnavigation.graph.EdgeType
@@ -14,6 +15,7 @@ import com.example.ftnnavigation.graph.IndoorPlan
 import com.example.ftnnavigation.graph.Node
 import com.example.ftnnavigation.graph.NodeType
 import com.example.ftnnavigation.graph.PointM
+import com.example.ftnnavigation.graph.StairPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -50,7 +52,7 @@ class PdrLocatorTest {
 
     /** Locator sa pozicijom na čvoru. */
     /** Lokator sa tačkom na čvoru [id], kao posle starta (ne "Ovde sam" - posle njega GPS izlazak čeka hod). */
-    private fun locatorAt(id: String) = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply {
+    private fun locatorAt(id: String, paths: List<StairPath> = stairPaths) = PdrLocator(graph, campus, declination, paths, openAreas, spiralPaths).apply {
         setPosition(placeOf(node(id)), Offset(node(id).x, node(id).y), measure = false)
     }
 
@@ -281,6 +283,31 @@ class PdrLocatorTest {
         // Ne ulazi odmah opet kroz isti ulaz.
         val again = (1..4).mapNotNull { locator.step(alongWall, stepM) }
         assertTrue("$again", again.isEmpty())
+    }
+
+    /**
+     * Teren 30.11.2026, MI (glavni ulaz, LG 002 -> MI D5): ulazak je okinuo na vratima, a prvi metri u predvorju su išli ~70° pored -
+     * ulazak je vraćen napolje, pa je tačka 65 s išla "napolju" kroz zgradu, 6-10 m u obrisu (MI nigde nije 15 m od zida). Posle
+     * vraćenog ulaska u istu zgradu važi niži prag dubine: tačka duboko u obrisu MI -> opet u MI.
+     */
+    @Test
+    fun rejectedEntry_thenDeepInsideNarrowBuilding_entersAgain() {
+        val entrance = graph.position(node("K-U-MI-1"))
+        val inward = inwardOf("MI-0-ULAZ")
+        val start = PointM(entrance.x - inward.x * 6, entrance.y - inward.y * 6)
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply { setPosition(PdrPlace.CAMPUS, campusOffset(start)) }
+        val towardDoor = magneticAzimuth(start, entrance)
+        assertNotNull("nije ušao", (1..12).firstOrNull { locator.step(towardDoor, stepM) == PlaceReason.ULAZ })
+        assertEquals(PdrPlace("MI", 0), locator.place)
+        val skewed = towardDoor + 70f
+        assertNotNull("ulazak nije vraćen", (1..10).firstOrNull { locator.step(skewed, stepM) == PlaceReason.NIJE_USAO })
+        assertEquals(PdrPlace.CAMPUS, locator.place)
+        val outline = campus.building("MI")!!
+        assertTrue("MI je uži od 2 x 15 m", outline.maxDepthM() < 15.0)
+        // Dalje u zgradu, pravcem predvorja.
+        val again = (1..30).firstNotNullOfOrNull { locator.step(towardDoor, stepM) }
+        assertEquals(PlaceReason.ULAZ, again)
+        assertEquals(PdrPlace("MI", 0), locator.place)
     }
 
     /** Ulazak pa hod hodnikom u zgradu (pravac ulaza) ostaje u zgradi. */
@@ -1097,16 +1124,22 @@ class PdrLocatorTest {
     private val stairs = stairsOf(graph)
 
     /** Locator na hodniku uz čvor stepeništa [nodeId], pa hod do njega; vraća pravac hodnik -> stepenište. */
-    private fun atStairNode(nodeId: String, turns: Map<String, Int> = emptyMap()): Pair<PdrLocator, Float> {
+    private fun atStairNode(nodeId: String, turns: Map<String, Int> = emptyMap(), paths: List<StairPath> = stairPaths): Pair<PdrLocator, Float> {
         val foot = node(nodeId)
         val corridor = stairs.getValue(stairKey(foot)).corridor(foot)
-        val locator = locatorAt(corridor.id).apply { restoreStairTurns(turns) }
+        val locator = locatorAt(corridor.id, paths).apply { restoreStairTurns(turns) }
         locator.walk(foot.id)
         return locator to magneticAzimuth(graph.position(corridor), graph.position(foot))
     }
 
-    private fun atStairs(key: String, floor: Int, turns: Map<String, Int> = emptyMap()) =
-        atStairNode(stairs.getValue(key).nodes.getValue(floor).id, turns)
+    private fun atStairs(key: String, floor: Int, turns: Map<String, Int> = emptyMap(), paths: List<StairPath> = stairPaths) =
+        atStairNode(stairs.getValue(key).nodes.getValue(floor).id, turns, paths)
+
+    /**
+     * Stepeništa bez crteža krakova sa više od dva sprata više nema (ITC ima krakove od 30.11.2026, ostala bez krakova su između
+     * dva sprata) - pravila za njih (strana okreta) se proveravaju na ITC-u bez krakova, kao do tada.
+     */
+    private val pathsWithoutItc = stairPaths.filterNot { it.stairKey == "ITC/S" }
 
     /** Putanja stepeništa [key] na spratu [floor] u metrima kampusa (dno naviše, okret, okret, dno naniže). */
     private fun stairPath(key: String, floor: Int, variant: Int = 0): List<PointM> {
@@ -1513,16 +1546,16 @@ class PdrLocatorTest {
      */
     @Test
     fun fromLowestLevel_goesUp_andLearnsTurn() {
-        val (locator, away) = atStairs("ITC/S", -1)
+        val (locator, away) = atStairs("ITC/S", -1, paths = pathsWithoutItc)
         assertEquals(listOf(PlaceReason.STEPENICE), locator.flights(away, -180f))
         assertEquals(PdrPlace("ITC", 0), locator.place)
         assertEquals(false, locator.lastStairChange!!.guessed)
         assertEquals(-1, locator.learnedStairTurns["ITC/S"])
         // Naučeno važi na drugim spratovima: okret ulevo je gore, udesno dole.
-        val (up, awayUp) = atStairs("ITC/S", 2, locator.learnedStairTurns)
+        val (up, awayUp) = atStairs("ITC/S", 2, locator.learnedStairTurns, pathsWithoutItc)
         up.flights(awayUp, -180f)
         assertEquals(PdrPlace("ITC", 3), up.place)
-        val (down, awayDown) = atStairs("ITC/S", 2, locator.learnedStairTurns)
+        val (down, awayDown) = atStairs("ITC/S", 2, locator.learnedStairTurns, pathsWithoutItc)
         down.flights(awayDown, 180f)
         assertEquals(PdrPlace("ITC", 1), down.place)
     }
@@ -2506,6 +2539,32 @@ class PdrLocatorTest {
     }
 
     /**
+     * Teren 30.11.2026 (NB IV -> Scen-LAB, snimci ekrana na III, II i I): pri silasku ruta kreće od dna kraka kojim se stiglo (NB-3-S),
+     * a linija je od njega išla uz krak naviše ovog sprata - deo linije niz drugi krak (sledeći sprat) leži na planu preko njega. Sada
+     * linija ide preko podesta sprata do kraka naniže, a tačka na podestu (između dva dna) ne vuče liniju nazad. U px plana NB (crta se
+     * u px platna iste razmere, relativne koordinate nisu iste razmere po x i y).
+     */
+    @Test
+    fun legAhead_nbDescentAcrossFloorLanding_notUpTheArrivalFlight() {
+        fun px(x: Float, y: Float) = Offset(x * 750f, y * 275f)
+        val foot = node("NB-3-S").let { px(it.x, it.y) }
+        val downFoot = node("NB-3-S-D").let { px(it.x, it.y) }
+        val leg = checkNotNull(stairLegs(graph, stairPaths)["NB-3-S-D" to "NB-2-S"]).map { px(it.x, it.y) }
+        // Ranije: od dna kraka naviše "napred" niz deo linije na sledećem kraku - uz krak naviše.
+        assertNotNull(legFromPosition(foot, downFoot, leg))
+        assertNull(legAhead(foot, downFoot, leg, down = true))
+        // Na podestu sprata između dva dna: prvi čvor je iza; na kraku ili na samom čvoru nije.
+        assertTrue(startsBehind(Offset((foot.x + downFoot.x) / 2, foot.y), foot, downFoot, 1f))
+        assertFalse(startsBehind(foot + Offset(0f, -20f), foot, downFoot, 1f))
+        assertFalse(startsBehind(foot, foot, downFoot, 1f))
+        // AMF S1 (traka ka bočnom kraku, naniže) kao ranije.
+        val fork = node("AMF-0-S1-D").let { Offset(it.x, it.y) }
+        val amfLeg = checkNotNull(stairLegs(graph, stairPaths)["AMF-0-S1-D" to "AMF-m1-S1"]).map { Offset(it.x, it.y) }
+        val lane = node("AMF-0-S1-D-DESNO").let { Offset(it.x, it.y) }
+        assertEquals(legFromPosition(lane, fork, amfLeg), legAhead(lane, fork, amfLeg, down = true))
+    }
+
+    /**
      * Teren 03.11.2026 popodne (snimak ekrana 16:27, Biblioteka -> Čitaonica): tačka na vrhu desnog bočnog kraka S1, ruta kreće od
      * račvanja S1-D, a sledeći čvor (S1-D-DESNO, ka bočnim vratima Čitaonice) je na traci između - linija od tačke trakom do njega.
      */
@@ -3402,12 +3461,13 @@ class PdrLocatorTest {
     /** Strana se ne zna, a sprat nije krajnji: pretpostavka ka odredištu; "Ovde sam" na drugom spratu uči stranu. */
     @Test
     fun unknownTurn_guessesTowardDestination_correctionLearns() {
-        val (locator, away) = atStairs("ITC/S", 3)
+        val (locator, away) = atStairs("ITC/S", 3, paths = pathsWithoutItc)
         locator.destination = PdrPlace("ITC", 1)
         locator.flights(away, 180f)
         assertEquals(PdrPlace("ITC", 2), locator.place)
         assertEquals(true, locator.lastStairChange!!.guessed)
-        val s4 = stairs.getValue("ITC/S").nodes.getValue(4)
+        // Na IV spratu je samo dno kraka naniže (od 30.11.2026 ITC ima krakove).
+        val s4 = stairs.getValue("ITC/S").let { it.nodes[4] ?: it.downNodes.getValue(4) }
         locator.setPosition(PdrPlace("ITC", 4), Offset(s4.x, s4.y))
         // Okret udesno je bio penjanje (3 -> 4).
         assertEquals(1, locator.learnedStairTurns["ITC/S"])

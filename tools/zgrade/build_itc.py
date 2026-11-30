@@ -43,7 +43,7 @@ hodnik, hol, isto jezgro (lift ide i na -1). Zapadnim hodnikom se izlazi na juž
 
 import argparse
 
-from common import TOALET, R, build_graph, rect_poly, write_all
+from common import TOALET, Flights, R, build_graph, rect_poly, write_all
 
 VX, VY, VW, VH = VIEWPORT = (-15, -30, 374, 257)
 WALL = (0, 0, 344, 148)  # OSM obris (34,9 x 15,0 m)
@@ -53,6 +53,17 @@ FLOORS = [-1, 0, 1, 2, 3, 4]
 # Jezgro (isto na svim spratovima; na fotografijama do ~0,3 m razlike).
 LIFT_RECT = (122, 100, 140, 118)
 STAIRS_RECT = (142, 100, 176, 148)
+# Stepenište sa dva kraka (evakuacioni planovi suterena i III sprata; teren 30.11.2026): od hola (sever) zapadni krak naviše i
+# istočni krak naniže, oba ka međupodestu uz južni zid. Penje se zapadnim krakom na jug, okret ulevo preko međupodesta, pa
+# istočnim krakom na sever - stiže se na vrh istočnog kraka sprata iznad (snimak 30.11.: azimut 178 -> 89 -> 339° pri penjanju
+# −1 -> P, 180 -> 280 -> 20° pri silasku P -> −1). Krakovi 3,3 m sa ~11 gazišta (suteren: 11 linija), međupodest 1,5 m.
+# Do 30.11.2026 pravougaonik bez krakova - korisnik: "promenio se sprat, ali se nije tačka kretala po stepenicama".
+STAIR_UP_FOOT = (150, 99)  # dno zapadnog kraka (naviše), u holu
+STAIR_DOWN_FOOT = (168, 99)  # dno istočnog kraka (naniže)
+FLIGHTS = Flights(up=(142, 100, 159, 133, 11), down=(159, 100, 176, 133, 11), landing=(142, 133, 176, 148),
+                  path=[STAIR_UP_FOOT, (150, 141), (168, 141), STAIR_DOWN_FOOT], floor_landing=True)
+# Hol ispred stepeništa: oba dna kraka se kače pravo naviše (pod pravim uglom), raskrsnica sa putem ka holu u (159, 97).
+STAIR_HALL = [(150, 97), (159, 97), (168, 97)]
 CORRIDOR = (62, 92)  # hodnik I-III (y)
 ENTRANCE = (144, 0)  # glavni ulaz, prizemlje, sever
 PASSAGE_AMF = (168, 212)  # kraj prolaza ka Amfiteatrima (južni zid spojnog dela)
@@ -71,7 +82,10 @@ def core(floor, toilets=True):
     if toilets:
         rooms += [R(178, 201, 101, 148, amenity=TOALET, door=(186, 101)),
                   R(201, 226, 101, 148, amenity=TOALET, door=(219, 101))]
-    return {"lifts": lifts, "stairs": [("S", STAIRS_RECT, (159, 99))], "core_rooms": rooms}
+    # Suteren: ispod nema ničega (krak naniže se ne crta); IV: nema kraka naviše.
+    flights = {**FLIGHTS, "draw_down": floor > FLOORS[0], "draw_up": floor < FLOORS[-1]}
+    return {"lifts": lifts, "stairs": [("S", STAIRS_RECT, STAIR_UP_FOOT)], "flights": {"S": flights}, "hall": STAIR_HALL,
+            "core_rooms": rooms}
 
 
 def floor_m1():
@@ -84,6 +98,7 @@ def floor_m1():
             [(66, 75), (66, 146)],  # zapadni hodnik ka izlazu na jugu
             [(159, 75), (159, 97)],  # ka stepeništu
             [(182, 75), (182, 134)],  # prolaz desno od stepeništa (toaleti)
+            c["hall"],
         ],
         "corridors": [
             [(59, 60), (117, 60), (117, 45), (160, 45), (160, 56), (193, 56), (193, 45), (231, 45), (231, 88), (189, 88),
@@ -104,6 +119,7 @@ def floor_m1():
             R(218, 231, 88, 148, amenity=TOALET, door=(224, 88)),
         ],
         "stairs": c["stairs"],
+        "flights": c["flights"],
         "lifts": c["lifts"],
     }
 
@@ -118,6 +134,7 @@ def floor_0():
             [(144, 2), (144, 75)],  # od glavnog ulaza
             [(159, 75), (159, 97)],  # ka stepeništu
             [(182, 75), (182, 155), (168, 155), (168, 210)],  # ka klubu i prolazu u Amfiteatre
+            c["hall"],
         ],
         "corridors": [
             [(0, 61), (117, 61), (117, 0), (231, 0), (231, 89), (189, 89), (189, 161), (177, 161), (177, 212),
@@ -138,6 +155,7 @@ def floor_0():
             R(101, 159, 148, 212, door=(159, 158)),  # klub
         ],
         "stairs": c["stairs"],
+        "flights": c["flights"],
         "lifts": c["lifts"],
         "points": [("ULAZ", ENTRANCE, "ULAZ"), ("PROLAZ-AMF", PASSAGE_AMF, "PROLAZ")],
     }
@@ -154,7 +172,7 @@ def typical(floor):
     # Oznake sa vrata (teren 09.11.2026): sever 01-05 od zapada, istočna kolona 06 (sever) i 07, jug 08 (istok), 09, 10 (zapad).
     return {
         "title": f"{'I' * floor} sprat",
-        "paths": [[(2, 77), (283, 77)], [(159, 77), (159, 97)]],
+        "paths": [[(2, 77), (283, 77)], [(159, 77), (159, 97)], c["hall"]],
         "corridors": [[(0, y0), (285, y0), (285, y1), (226, y1), (226, 101), (116, 101), (116, y1), (0, y1)]],
         "rooms": [
             *[room(a, b, 0, y0, (d, y0), n) for n, (a, b, d) in enumerate(
@@ -164,6 +182,7 @@ def typical(floor):
             *c["core_rooms"],
         ],
         "stairs": c["stairs"],
+        "flights": c["flights"],
         "lifts": c["lifts"],
     }
 
@@ -177,7 +196,7 @@ def floor_3():
     tech["poly"] = [(232, 0), (274, 0), (232, 59)]
     return {
         "title": "III sprat",
-        "paths": [[(2, 77), (236, 77)], [(159, 77), (159, 97)]],
+        "paths": [[(2, 77), (236, 77)], [(159, 77), (159, 97)], c["hall"]],
         "corridors": [[(0, y0), (232, y0), (238, 59), (238, y1), (226, y1), (226, 101), (116, 101), (116, y1), (0, y1)]],
         "rooms": [
             # Oznake sa vrata (teren 09.11.2026): sever 301-304 od zapada, jug 308 (zapad), 307, 306.
@@ -190,6 +209,7 @@ def floor_3():
             *c["core_rooms"],
         ],
         "stairs": c["stairs"],
+        "flights": c["flights"],
         "lifts": c["lifts"],
     }
 
@@ -201,7 +221,7 @@ def floor_4():
         "roof": rect_poly(*WALL),
         "outline": [[(112, 54), (237, 54), (237, 148), (112, 148)]],
         "voids": [(0, 0, 112, 148), (237, 0, 344, 148)],  # krov (šrafirano na planu)
-        "paths": [[(159, 97), (159, 77), (179, 77)]],
+        "paths": [[(159, 97), (159, 77), (179, 77)], c["hall"]],
         "corridors": [[(142, 54), (181, 54), (181, 100), (142, 100)]],
         "rooms": [
             R(112, 142, 58, 95),  # mašinska prostorija lifta
@@ -210,6 +230,7 @@ def floor_4():
             R(112, 142, 95, 125),
         ],
         "stairs": c["stairs"],
+        "flights": c["flights"],
     }
 
 

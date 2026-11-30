@@ -280,6 +280,32 @@ fun legFromPosition(position: Offset, node: Offset, leg: List<Offset>): List<Off
 }
 
 /**
+ * [legFromPosition] za liniju rute koja je već stigla do čvora stepeništa [node] (poslednja nacrtana tačka [pen]), pa kreće krakom
+ * ([leg], [stairLegs]). Na silasku ([down]) se deo linije niz drugi krak ([SECOND_FLIGHT_LEAD]) ne poredi: na planu leži preko kraka
+ * naviše ovog sprata (NB: krakovi susednih spratova su jedan iznad drugog), pa je dno kraka naviše bilo "na liniji" bliže nego
+ * čvor. Teren 30.11.2026 (NB IV -> suteren, snimci ekrana III, II, I): ruta je kretala od dna kraka kojim se stiglo, a linija je od
+ * njega išla uz krak naviše i tu se završavala - "linija sugeriše povratak gore". Kraj linije (deo niz drugi krak) ostaje.
+ */
+fun legAhead(pen: Offset, node: Offset, leg: List<Offset>, down: Boolean): List<Offset>? {
+    if (!down || leg.size < 2) return legFromPosition(pen, node, leg)
+    return legFromPosition(pen, node, leg.dropLast(1))?.let { it + leg.last() }
+}
+
+/**
+ * Pozicija [position] je na duži od prvog čvora rute [first] do drugog [second] (do [tolerance], strogo između njih): prvi čvor je iza
+ * korisnika, linija ide od pozicije pravo do drugog. Teren 30.11.2026 (NB, silazak preko podesta sprata od kraka do kraka): ruta je
+ * kretala od dna kraka kojim se stiglo, 2-3 m iza tačke, pa je linija išla nazad do njega i opet napred.
+ */
+fun startsBehind(position: Offset, first: Offset, second: Offset, tolerance: Float): Boolean {
+    val ab = second - first
+    val len2 = ab.x * ab.x + ab.y * ab.y
+    if (len2 <= 0f) return false
+    val t = ((position.x - first.x) * ab.x + (position.y - first.y) * ab.y) / len2
+    if (t <= 0.02f || t >= 0.98f) return false
+    return (position - (first + ab * t)).getDistance() <= tolerance
+}
+
+/**
  * Linija rute koja počinje čvorom stepeništa [node], a pozicija [position] je na liniji kraka ([leg], bliže njoj nego čvoru), dok je
  * sledeći čvor rute [next] na istoj liniji (do [tolerance]) između pozicije i čvora: tačke od pozicije nazad linijom do [next] - bez
  * odlaska do čvora i nazad. null: nije tako. Teren 03.11.2026 popodne (AMF P, snimak ekrana, Biblioteka -> Čitaonica): posle bočnog

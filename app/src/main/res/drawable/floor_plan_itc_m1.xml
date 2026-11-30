@@ -32,11 +32,18 @@
         <!-- Stepeništa -->
         <path
             android:fillColor="#FFFFE0B2"
-            android:pathData="M142,100 L176,100 L176,148 L142,148 Z" />
+            android:pathData="M142,100 L159,100 L159,133 L142,133 Z" />
         <path
             android:strokeColor="#FF8D6E63"
             android:strokeWidth="0.8"
-            android:pathData="M142,106 H176 M142,112 H176 M142,118 H176 M142,124 H176 M142,130 H176 M142,136 H176 M142,142 H176" />
+            android:pathData="M142,103 H159 M142,106 H159 M142,109 H159 M142,112 H159 M142,115 H159 M142,118 H159 M142,121 H159 M142,124 H159 M142,127 H159 M142,130 H159" />
+
+        <!-- Međupodesti -->
+        <path
+            android:strokeColor="#FF8D6E63"
+            android:strokeWidth="0.8"
+            android:fillColor="#FFFFE0B2"
+            android:pathData="M142,133 L176,133 L176,148 L142,148 Z" />
 
         <!-- Liftovi -->
         <path
