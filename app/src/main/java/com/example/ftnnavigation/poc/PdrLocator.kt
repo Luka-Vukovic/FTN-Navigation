@@ -293,6 +293,14 @@ private const val GPS_DOOR_AT_LATERAL_M = 3.0
  */
 private val GPS_DOOR_EXCLUDED = setOf("NTP-0-ULAZ-PASAZ-I", "NTP-0-ULAZ-PASAZ-Z")
 
+/**
+ * Ulazi posle kojih se greška smera iz "Ovde sam" ne uči (meri se i javlja, [HeadingCheck.Measured.reliable] false): kompas u
+ * predvorju MI greši 60-70° na promenljivu stranu (30.11.2026 udesno, 01.12.2026 ujutru ulevo). Teren 01.12.2026, posle pomeranja
+ * ulaza MI na kampusu na vrata sa plana: ulazak je jutros ostao, pa je "Ovde sam" u predvorju izmerio −13,7° (popodne +17,6°), a
+ * naučena ispravka je smer u hodniku (271°, tačan) okrenula 13° - tačka je promašila stepenište A|B (824,9 s: drugo mesto).
+ */
+private val NO_BIAS_ENTRANCES = setOf("MI-0-ULAZ")
+
 private const val ENTER_STEPS = 3
 
 /** Ulazak po tragu samo po koracima ([PdrLocator.stepsThroughDoor]): poslednjih ovoliko koraka (~12 m)... */
@@ -698,6 +706,9 @@ private const val TAP_CHECK_DEG = 60f
  */
 private const val TAP_LANDING_T = 0.75
 private const val TAP_LANDING_CHECK_STEPS = 7
+
+/** Dodir na međupodestu, a prvi korak je već okrenut ([PdrLocator] landingTurnAfterTap): toliko dodatih koraka okreta. */
+private const val TAP_LANDING_TURN_STEPS = 2
 
 /** Posle kraja drugog kraka još ovoliko koraka pravo -> korisnik je sišao sa stepeništa (podest sprata, hodnik). */
 private const val EXIT_OVERFLOW_STEPS = 3
@@ -1191,6 +1202,9 @@ class PdrLocator(
     // Sidro (poslednje poznato mesto) i zbir PDR koraka od njega, u metrima plana mesta sidra.
     private var anchorPlace: PdrPlace? = null
     private var anchor: PointM? = null
+
+    /** Sidro je ulaz kroz koji kompas greši ([NO_BIAS_ENTRANCES]) - greška smera do sledećeg sidra se meri, ali ne uči. */
+    private var anchorDistorted = false
     private var walkedX = 0.0
     private var walkedY = 0.0
 
@@ -1510,6 +1524,13 @@ class PdrLocator(
 
         /** Deo kraka do mesta dodira ([startTapClimb]) - blizu kraja je međupodest ([TAP_LANDING_T]). */
         var tapProgress = 0.0
+
+        /**
+         * Dodir na međupodestu, a prvi korak posle njega je već okrenut ka drugom kraku ([landingTurnAfterTap]): potvrda traži i
+         * znak ubrzanja ([tapLandingConfirmed]); mesto dodira se vraća ako potvrde nema ([backToCorridor]).
+         */
+        var tapLanding = false
+        var tapPlace: PdrPlace? = null
     }
 
     /** Delovi putanje kroz stepenište: krak, međupodest, drugi krak (već sprat iznad/ispod), podest sprata ka sledećem kraku. */
@@ -1834,11 +1855,12 @@ class PdrLocator(
         clearLift()
         clearLevel()
         exitedEntrance = null
+        val climbing = climb
         if (!measure) {
             lastStairChange = null
             clearSpiral()
             setAnchor(place, point)
-            markTapFlight(point, timeNs)
+            markTapFlight(point, timeNs, climbing)
             varianceM2 = KNOWN_VARIANCE_M2
             return null
         }
@@ -1850,7 +1872,7 @@ class PdrLocator(
             if (headingErrors.size > SHARED_BIAS_SAMPLES) headingErrors.removeFirst()
         }
         setAnchor(place, point)
-        markTapFlight(point, timeNs)
+        markTapFlight(point, timeNs, climbing)
         if (!place.isCampus) walkedInsideM = 0.0
         else {
             markedOutdoors = 0.0
@@ -1865,9 +1887,45 @@ class PdrLocator(
      * Dodir na kraku ([TAP_FLIGHT_M]) u trenutku [timeNs] (sat koraka): tačka ostaje na kraku (ne na najbližoj ivici grafa)
      * do prvog koraka posle dodira ([startTapClimb]).
      */
-    private fun markTapFlight(point: Offset, timeNs: Long?) {
-        tapFlight = flightAt(point, timeNs)
+    private fun markTapFlight(point: Offset, timeNs: Long?, climbing: Climb?) {
+        tapFlight = flightAt(point, timeNs) ?: landingAt(point, timeNs, climbing)
         if (tapFlight != null) match = null
+    }
+
+    /**
+     * Dodir na međupodestu (deo putanje između krakova, do [TAP_FLIGHT_M]): kao dodir na kraju prvog kraka ([TapFlight.t] 1).
+     * Na planu sprata se međupodest naviše i naniže poklapaju, pa smer daje hod po stepeništu koji je trajao pri dodiru
+     * ([climbing]), inače sprat odredišta u istoj zgradi; bez toga dodir nije na stepeništu. Teren 01.12.2026 popodne (ITC
+     * III -> II, ka ITC 003): tri dodira na sredini međupodesta (krakovi su 0,8 m levo i desno) - [flightAt] ih ne vidi
+     * (kraj kraka je iza [TAP_FLIGHT_MAX_T]), tačka je padala na vrata toaleta III.
+     */
+    private fun landingAt(point: Offset, timeNs: Long?, climbing: Climb?): TapFlight? {
+        if (place.isCampus) return null
+        val here = local(point.x, point.y)
+        var best: TapFlight? = null
+        var bestM = TAP_FLIGHT_M
+        for (stair in stairs.values) {
+            if (stair.buildingId != place.buildingId || stair.key in SPIRAL_STAIRS) continue
+            val up = climbing?.takeIf { it.stair.key == stair.key }?.up
+                ?: destination?.takeIf { it.buildingId == stair.buildingId && it.floor != place.floor }?.let { it.floor > place.floor }
+                ?: continue
+            if ((place.floor + if (up) 1 else -1) !in stair.nodes) continue
+            val variants = pathsOf(stair, place.floor) ?: continue
+            variants.forEachIndexed { i, p ->
+                if (p.size != 4 || isStraight(p)) return@forEachIndexed
+                val a = local(p[1].x, p[1].y)
+                val b = local(p[2].x, p[2].y)
+                val len2 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)
+                if (len2 <= 0.0) return@forEachIndexed
+                val t = (((here.x - a.x) * (b.x - a.x) + (here.y - a.y) * (b.y - a.y)) / len2).coerceIn(0.0, 1.0)
+                val d = distance(here, PointM(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)))
+                if (d <= bestM) {
+                    bestM = d
+                    best = TapFlight(stair, i, up, 1.0, timeNs)
+                }
+            }
+        }
+        return best
     }
 
     /** Najbliži krak stepeništa (sa crtežom krakova) pod dodirom [point] na planu sprata tačke; null ako nije na kraku. */
@@ -1904,38 +1962,72 @@ class PdrLocator(
     /**
      * Prvi korak posle dodira na kraku ([tapFlight]): pravcem kraka od sprata (do [TAP_FLIGHT_DEG]) -> hod po stepeništu od
      * mesta dodira, kao da je ušao na dnu kraka (deo kraka do dodira su pređeni koraci istog smera, pa promena sprata ide
-     * kao i inače - let, okret, let). Ka spratu (sa kraka silazi na sprat) -> false, tačka na graf kao i ranije.
+     * kao i inače - let, okret, let). Ka spratu (sa kraka silazi na sprat) -> false, tačka na graf kao i ranije. Dodir na
+     * međupodestu, a korak već okrenut na stranu drugog kraka ([landingTurnAfterTap]) -> takođe hod po stepeništu.
      */
     private fun startTapClimb(tap: TapFlight, azimuthDeg: Float, timeNs: Long?): Boolean {
         val raw = raw ?: return false
         val p = pathsOf(tap.stair, place.floor)?.getOrNull(tap.variant) ?: return false
         val a = (if (tap.up) p[0] else p[3]).let { local(it.x, it.y) }
         val b = (if (tap.up) p[1] else p[2]).let { local(it.x, it.y) }
-        if (abs(angleDiffDeg(headingOnPlan(azimuthDeg), azimuthOf(b.x - a.x, b.y - a.y))) > TAP_FLIGHT_DEG) return false
+        val flightDeg = azimuthOf(b.x - a.x, b.y - a.y)
+        val off = angleDiffDeg(headingOnPlan(azimuthDeg), flightDeg)
+        val onLanding = abs(off) > TAP_FLIGHT_DEG
+        if (onLanding && !landingTurnAfterTap(tap, p, off)) return false
+        // Okrenut na međupodestu: koraci do dodira su išli krakom (inače [StairWalk] ne bi video okret ka drugom kraku).
+        val flightAzimuth = if (onLanding) normalizeDeg(flightDeg - headingBiasDeg + planUp.getValue(place.buildingId)) else azimuthDeg
         val c = Climb(tap.stair, StairWalk()).apply {
             up = tap.up
             variant = tap.variant
             descentStarted = true
-            flightHeading = azimuthDeg
-            lastHeading = azimuthDeg
+            flightHeading = flightAzimuth
+            lastHeading = flightAzimuth
             entryRaw = raw
             entryMatch = matcherFor(place)?.start(raw.x, raw.y)
             entryWalked = walkedX to walkedY
             tapCheck = mutableListOf()
+            tapLanding = onLanding
+            tapPlace = place
         }
         val treads = treads(c)
         val done = Math.round(tap.t * treads).toInt().coerceIn(1, maxOf(1, treads - 1))
         c.progress = done.toDouble() / treads
         c.tapProgress = c.progress
+        // Okrenut stojeći na međupodestu: [StairWalk] traži okret odhodan kroz bar dva koraka - dodaju se koraci okreta od pravca
+        // kraka do prvog koraka (na stranu međupodesta).
+        val turnSteps = if (onLanding) TAP_LANDING_TURN_STEPS else 0
         for (i in done downTo 1) {
-            c.walk.step(azimuthDeg, 0, timeNs?.minus(i * TAP_STEP_NS))
+            c.walk.step(flightAzimuth, 0, timeNs?.minus((i + turnSteps) * TAP_STEP_NS))
             if (i == done) c.walk.markStairStart()
         }
-        trace?.invoke(String.format(Locale.ROOT, "stepenište %s: Ovde sam na kraku (%s, krak %.2f)", tap.stair.key, if (tap.up) "gore" else "dole", c.progress))
+        for (j in 1..turnSteps) {
+            c.walk.step(normalizeDeg(flightAzimuth + off * j / (turnSteps + 1)), 0, timeNs?.minus((turnSteps + 1 - j) * TAP_STEP_NS))
+        }
+        trace?.invoke(
+            String.format(
+                Locale.ROOT, "stepenište %s: Ovde sam na %s (%s, krak %.2f)", tap.stair.key, if (onLanding) "međupodestu" else "kraku",
+                if (tap.up) "gore" else "dole", c.progress,
+            ),
+        )
         climb = c
         watch = StairWalk()
         stepStarts.clear()
         return true
+    }
+
+    /**
+     * Dodir blizu kraja kraka ([TAP_LANDING_T] - međupodest), a prvi korak posle njega je od pravca kraka odstupio za [offDeg]
+     * (više od [TAP_FLIGHT_DEG]) na stranu međupodesta: korisnik se na podestu već okrenuo ka drugom kraku. Teren 01.12.2026
+     * popodne (ITC III -> II): "Ovde sam" na kraju kraka naniže pa prvi korak 335° (krak 180°, drugi krak 0°) - dodir je odbačen,
+     * tačka je pala na vrata toaleta, a korisnik je sišao na II. Isto i nazad uz isti krak (okret je ista strana), pa
+     * [tapLandingConfirmed] traži i znak ubrzanja.
+     */
+    private fun landingTurnAfterTap(tap: TapFlight, path: List<PlanPoint>, offDeg: Float): Boolean {
+        if (tap.t < TAP_LANDING_T || path.size != 4 || isStraight(path)) return false
+        val p = (if (tap.up) path else path.reversed()).map { local(it.x, it.y) }
+        val first = azimuthOf(p[1].x - p[0].x, p[1].y - p[0].y)
+        val side = angleDiffDeg(azimuthOf(p[2].x - p[1].x, p[2].y - p[1].y), first)
+        return offDeg * side > 0f
     }
 
     /**
@@ -2473,6 +2565,7 @@ class PdrLocator(
     }
 
     private fun setAnchor(place: PdrPlace, point: Offset) {
+        anchorDistorted = false
         if (this.place.isCampus && !place.isCampus) {
             walkedInsideM = 0.0
             sinceEntryM = 0.0
@@ -2547,7 +2640,7 @@ class PdrLocator(
             walkedM = walkedM.toFloat(),
             actualM = actualM.toFloat(),
             reliable = actualM / walkedM in BIAS_LENGTH_RATIO && abs(residual) <= MAX_BIAS_CORRECTION_DEG &&
-                walkedM >= MIN_BIAS_STRAIGHTNESS * walkedPathM,
+                walkedM >= MIN_BIAS_STRAIGHTNESS * walkedPathM && !anchorDistorted,
             applied = applyCorrection,
         )
     }
@@ -3452,7 +3545,11 @@ class PdrLocator(
             if (check.size >= TAP_CHECK_STEPS) {
                 val known = check.mapNotNull { it.second }
                 val byGait = !climb.up && known.size >= GAIT_STEPS && known.count { it >= DESCENT_START_SCORE } >= GAIT_START_STEPS
-                val confirmed = byGait || check.all { abs(it.first) <= TAP_CHECK_DEG } || turnToSecondFlight(climb, check) ?: return@let
+                val confirmed = if (climb.tapLanding) {
+                    tapLandingConfirmed(climb, check, byGait) ?: return@let
+                } else {
+                    byGait || check.all { abs(it.first) <= TAP_CHECK_DEG } || turnToSecondFlight(climb, check) ?: return@let
+                }
                 climb.tapCheck = null
                 if (!confirmed) {
                     trace?.invoke("stepenište ${climb.stair.key}: posle dodira nije na kraku - nazad na sprat")
@@ -3538,6 +3635,11 @@ class PdrLocator(
     private fun backToCorridor(c: Climb): PlaceReason? {
         climb = null
         stepStarts.clear()
+        // Dodir na međupodestu: okret ka drugom kraku je možda već promenio sprat pre provere - nazad na sprat dodira.
+        val restored = c.tapPlace?.takeIf { c.tapLanding && it != place }?.also {
+            place = it
+            lastStairChange = null
+        }
         offFlightStair = c.stair.key to place.floor
         descentBounce = null
         watch = StairWalk()
@@ -3555,7 +3657,7 @@ class PdrLocator(
         lastStepM = walked - STAIR_STEP_M * (c.steps.size - 1)
         // Posle ponovljenih koraka (oni ne broje [descendAfterBounce]).
         if (!c.up && climb == null && offFlightStair == c.stair.key to place.floor) descentBounce = DescentBounce(c.stair.key, place.floor)
-        return reason
+        return reason ?: restored?.let { PlaceReason.STEPENICE }
     }
 
     /**
@@ -3969,6 +4071,24 @@ class PdrLocator(
         if (check.any { it.first * side < -TAP_CHECK_DEG }) return false
         if (abs(angleDiffDeg(first + check.last().first, second)) <= TAP_CHECK_DEG) return true
         return if (check.size < TAP_LANDING_CHECK_STEPS) null else false
+    }
+
+    /**
+     * Potvrda posle dodira na međupodestu sa okrenutim prvim korakom ([Climb.tapLanding]): okret do pravca drugog kraka
+     * ([turnToSecondFlight]) i znak ubrzanja - silazak drugim krakom ima znak silaska ([byGait]), penjanje ga nema (nazad niz
+     * prvi krak bi ga imalo). Prvi koraci posle stajanja imaju slab znak (01.12.2026: −1,29, 0,13, −0,60, 0,71, 0,87), pa se
+     * čeka do [TAP_LANDING_CHECK_STEPS] koraka. Bez znaka (džep, nema baze) - samo okret. null = još se čeka.
+     */
+    private fun tapLandingConfirmed(c: Climb, check: List<Pair<Float, Float?>>, byGait: Boolean): Boolean? {
+        val turned = turnToSecondFlight(c, check) ?: return null
+        if (!turned) return false
+        val known = check.mapNotNull { it.second }
+        val gaitOk = when {
+            known.size < GAIT_STEPS -> true
+            c.up -> known.count { it >= DESCENT_START_SCORE } < GAIT_START_STEPS
+            else -> byGait
+        }
+        return if (gaitOk) true else if (check.size < TAP_LANDING_CHECK_STEPS) null else false
     }
 
     /** Prvi krak hoda [c] u metrima plana: (dno, vrh) - naviše od dna kraka naviše, naniže od dna kraka naniže. */
@@ -4575,6 +4695,7 @@ class PdrLocator(
     private fun enter(entrance: Entrance): PlaceReason {
         rejectedEntry = null
         moveTo(entrance.inside)
+        anchorDistorted = entrance.inside.id in NO_BIAS_ENTRANCES
         entryCheck = EntryCheck(entrance)
         return PlaceReason.ULAZ
     }

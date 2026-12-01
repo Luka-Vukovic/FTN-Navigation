@@ -114,7 +114,11 @@ ENTRANCES = {
     # (29.09.2026), preračunat preko poznatih ulaza i prolaza (greška 1-4 m). Od 30.09.2026 GRID je deo plana
     # Amfiteatara (GRID-1, GRID-2 na -1), pa je ovo običan drugi ulaz (ranije poseban deo zgrade K-Z-GRID).
     "AMF": [11691291594, (45.246285, 19.851143)],
-    "MI": [2317759407],
+    # MI: vrata sa plana (build_mi.ENTRANCE (405, -508), spoljna ivica OSM predvorja, preko smeštaja plana, 01.12.2026). OSM ulaz
+    # 2317759407 je 3,4 m u stranu: teren 01.12.2026 popodne korisnik je prošao 1,5 m od vrata sa plana pravo u predvorje (koraci
+    # 231-244°, hodnik 246°), GPS 4-6 m iza vrata i 2 m u stranu - od OSM tačke 4,7 m i ~5 m u stranu, pa ulazak nije okinuo
+    # (ni po pravcu koraka, ni po GPS-u kroz vrata); tačka je 30 m išla "napolju" kroz zgradu do "Ovde sam".
+    "MI": [(45.2458534, 19.8507866)],
     # NTP: ulazi FTN dela sa plana prizemlja (build_ntp.ENTRANCES), preko smeštaja plana - bez lepljenja
     # na zid. OSM ulazi 13123222553 (istok) i 13123222559 (Fruškogorska) se ne koriste (sa razmerom 0,042
     # su bili 9-20 m od krajeva PASAŽA; proveriti ponovo).

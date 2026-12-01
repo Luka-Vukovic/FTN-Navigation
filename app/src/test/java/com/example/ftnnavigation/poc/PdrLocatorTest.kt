@@ -3086,6 +3086,48 @@ class PdrLocatorTest {
     }
 
     /**
+     * Teren 01.12.2026 popodne (hod-20261201-154948, 219-230 s, ITCA1 -> ITC 003): "Ovde sam" na sredini međupodesta ITC III
+     * (između krakova, ne na kraku), okrenut je stojeći, pa je prvi korak već 335° (krak naniže 180°, drugi krak 0°). Dodir nije
+     * bio na stepeništu, tačka je pala na vrata toaleta i hodala po III, a korisnik je sišao na II ("itc-landing: Ne radi").
+     */
+    @Test
+    fun hereOnLanding_alreadyTurned_descendsSecondFlight() {
+        val recorded = timedSteps(
+            """
+            335|0.71|-1.29|221.20 335|0.80|0.13|221.97 336|0.80|-0.60|223.06 337|0.80|0.71|223.73 341|0.80|0.87|224.41
+            343|0.80|0.62|225.12 345|0.80|0.73|225.78 347|0.80|0.68|226.50 347|0.80|1.07|227.16 347|0.80|1.29|227.84
+            """,
+        )
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply {
+            destination = PdrPlace("ITC", 0)
+            setPosition(PdrPlace("ITC", 3), Offset(0.46634915f, 0.662488f), measure = false, timeNs = 219_240_000_000L)
+        }
+        val reasons = recorded.mapNotNull { locator.walk("ITC", it) }
+        assertEquals("$reasons", listOf(PlaceReason.STEPENICE), reasons)
+        assertEquals(PdrPlace("ITC", 2), locator.place)
+    }
+
+    /**
+     * Isti dodir i okret, ali bez znaka silaska (nazad uz krak naniže, ka III) - na kraju na III (okret posle 5 koraka kratko
+     * promeni sprat na II, provera posle 7 koraka ga vraća).
+     */
+    @Test
+    fun hereOnLanding_alreadyTurned_climbingBack_staysOnFloor() {
+        val recorded = timedSteps(
+            """
+            335|0.71|-1.29|221.20 335|0.80|-0.80|221.97 336|0.80|-0.60|223.06 337|0.80|-0.90|223.73 341|0.80|-0.70|224.41
+            343|0.80|-1.10|225.12 345|0.80|-0.50|225.78 347|0.80|-0.30|226.50 347|0.80|0.10|227.16 347|0.80|-0.20|227.84
+            """,
+        )
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply {
+            destination = PdrPlace("ITC", 0)
+            setPosition(PdrPlace("ITC", 3), Offset(0.46634915f, 0.662488f), measure = false, timeNs = 219_240_000_000L)
+        }
+        recorded.forEach { locator.walk("ITC", it) }
+        assertEquals(PdrPlace("ITC", 3), locator.place)
+    }
+
+    /**
      * Ispravka iz hodnika po grupi zgrada: NB, AMF, Kula, F i ITC dele jednu, NTP ima svoju (teren 02.11.2026 popodne: iz NB-a
      * doneto +18,5°, a u NTP-u je kompas grešio na drugu stranu). Pri povratku se vraća odložena ispravka.
      */
