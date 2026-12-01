@@ -689,6 +689,16 @@ private const val TAP_STEP_NS = 550_000_000L
 private const val TAP_CHECK_STEPS = 4
 private const val TAP_CHECK_DEG = 60f
 
+/**
+ * ... osim dodira blizu kraja kraka (bar ovoliko dužine kraka - međupodest): tu se koraci okreću na stranu drugog kraka, pa se
+ * hod nastavlja ako se okret ne vraća na drugu stranu (više od [TAP_CHECK_DEG]) i stigne do pravca drugog kraka (do
+ * [TAP_CHECK_DEG]) najkasnije posle [TAP_LANDING_CHECK_STEPS] koraka. Teren 01.12.2026 (ITC III -> II): "Ovde sam" na međupodestu
+ * (krak 0,92), koraci 188, 212, 260, 288, 312, 334° (krak naniže 180°, okret udesno, drugi krak 0°) - "nije na kraku, nazad na
+ * sprat", pa je korisnik sišao na II, a tačka hodala po III do sledećeg "Ovde sam".
+ */
+private const val TAP_LANDING_T = 0.75
+private const val TAP_LANDING_CHECK_STEPS = 7
+
 /** Posle kraja drugog kraka još ovoliko koraka pravo -> korisnik je sišao sa stepeništa (podest sprata, hodnik). */
 private const val EXIT_OVERFLOW_STEPS = 3
 
@@ -1230,6 +1240,9 @@ class PdrLocator(
     private class EntryCheck(val entrance: Entrance) {
         val steps = ArrayList<PointM>()
         var walkedM = 0.0
+
+        /** Poslednja tačna lokacija (do [GPS_DOOR_ACCURACY_M]) posle ulaska ([gpsGoesIn]). */
+        var gps: GpsFix? = null
     }
 
     private var entryCheck: EntryCheck? = null
@@ -1489,8 +1502,14 @@ class PdrLocator(
         /** Prolaz sa strane međupodesta ([sideGateDown]): odakle se ide ka njegovim vratima (međupodest, ne dno kraka). */
         var gateFrom: Offset? = null
 
-        /** Počeo dodirom na kraku ([startTapClimb]): prvi koraci (odstupanje od pravca kraka, znak) do provere [TAP_CHECK_STEPS]. */
+        /**
+         * Počeo dodirom na kraku ([startTapClimb]): prvi koraci (odstupanje od pravca kraka sa znakom - + u smeru kazaljke, znak
+         * ubrzanja) do provere [TAP_CHECK_STEPS].
+         */
         var tapCheck: MutableList<Pair<Float, Float?>>? = null
+
+        /** Deo kraka do mesta dodira ([startTapClimb]) - blizu kraja je međupodest ([TAP_LANDING_T]). */
+        var tapProgress = 0.0
     }
 
     /** Delovi putanje kroz stepenište: krak, međupodest, drugi krak (već sprat iznad/ispod), podest sprata ka sledećem kraku. */
@@ -1907,6 +1926,7 @@ class PdrLocator(
         val treads = treads(c)
         val done = Math.round(tap.t * treads).toInt().coerceIn(1, maxOf(1, treads - 1))
         c.progress = done.toDouble() / treads
+        c.tapProgress = c.progress
         for (i in done downTo 1) {
             c.walk.step(azimuthDeg, 0, timeNs?.minus(i * TAP_STEP_NS))
             if (i == done) c.walk.markStairStart()
@@ -2246,6 +2266,7 @@ class PdrLocator(
         if (fix.point.x !in 0.0..campus.widthM.toDouble() || fix.point.y !in 0.0..campus.heightM.toDouble()) return null
         if (!place.isCampus) {
             if (headingFrozen) trackIndoorGps(fix)
+            entryCheck?.let { if (fix.accuracyM <= GPS_DOOR_ACCURACY_M) it.gps = fix }
             val detector = exitDetector ?: return null
             detector.onFix(fix)
             if (!detector.isKnown || detector.current != null) return null
@@ -3427,12 +3448,12 @@ class PdrLocator(
         walkedX += dx
         walkedY += dy
         climb.tapCheck?.let { check ->
-            check += abs(angleDiffDeg(headingOnPlan(azimuthDeg), flightPlanDeg(climb))) to stairScore
+            check += angleDiffDeg(headingOnPlan(azimuthDeg), flightPlanDeg(climb)) to stairScore
             if (check.size >= TAP_CHECK_STEPS) {
-                climb.tapCheck = null
                 val known = check.mapNotNull { it.second }
                 val byGait = !climb.up && known.size >= GAIT_STEPS && known.count { it >= DESCENT_START_SCORE } >= GAIT_START_STEPS
-                val confirmed = byGait || check.all { it.first <= TAP_CHECK_DEG }
+                val confirmed = byGait || check.all { abs(it.first) <= TAP_CHECK_DEG } || turnToSecondFlight(climb, check) ?: return@let
+                climb.tapCheck = null
                 if (!confirmed) {
                     trace?.invoke("stepenište ${climb.stair.key}: posle dodira nije na kraku - nazad na sprat")
                     return backToCorridor(climb)
@@ -3932,6 +3953,22 @@ class PdrLocator(
     private fun flightPlanDeg(c: Climb): Float {
         val (a, b) = firstFlight(c) ?: return 0f
         return azimuthOf(b.x - a.x, b.y - a.y)
+    }
+
+    /**
+     * Posle dodira na međupodestu ([TAP_LANDING_T]): koraci [check] (odstupanje od prvog kraka sa znakom) se okreću na stranu
+     * međupodesta i stigli su do pravca drugog kraka -> true; okret još traje (do [TAP_LANDING_CHECK_STEPS]) -> null; inače false.
+     */
+    private fun turnToSecondFlight(c: Climb, check: List<Pair<Float, Float?>>): Boolean? {
+        if (c.tapProgress < TAP_LANDING_T) return false
+        val path = pathOf(c)?.takeIf { it.size == 4 && !isStraight(it) } ?: return false
+        val p = (if (c.up) path else path.reversed()).map { local(it.x, it.y) }
+        val first = azimuthOf(p[1].x - p[0].x, p[1].y - p[0].y)
+        val second = azimuthOf(p[3].x - p[2].x, p[3].y - p[2].y)
+        val side = angleDiffDeg(azimuthOf(p[2].x - p[1].x, p[2].y - p[1].y), first).let { if (it > 0f) 1f else if (it < 0f) -1f else return false }
+        if (check.any { it.first * side < -TAP_CHECK_DEG }) return false
+        if (abs(angleDiffDeg(first + check.last().first, second)) <= TAP_CHECK_DEG) return true
+        return if (check.size < TAP_LANDING_CHECK_STEPS) null else false
     }
 
     /** Prvi krak hoda [c] u metrima plana: (dno, vrh) - naviše od dna kraka naviše, naniže od dna kraka naniže. */
@@ -4571,12 +4608,30 @@ class PdrLocator(
             val outline = campus.building(check.entrance.inside.buildingId)
             if (outline != null && outline.contains(walked) && outline.distanceToWallM(walked) >= ENTER_DEPTH_M) return null
         }
+        if (gpsGoesIn(check)) return null
         setAnchor(PdrPlace.CAMPUS, relative(PdrPlace.CAMPUS, walked))
         rejectedEntrance = check.entrance.outside
         rejectedEntry = check.entrance.inside.buildingId to check.entrance.outside
         varianceM2 = KNOWN_VARIANCE_M2
         stepsSinceChange = 0
         return PlaceReason.NIJE_USAO
+    }
+
+    /**
+     * Tačna lokacija posle ulaska ([EntryCheck.gps]) je u zgradi, bar [GPS_DOOR_DEPTH_M] iza vrata sa plana (čvor ulaza u zgradi) u
+     * pravcu ulaza i najviše [GPS_DOOR_LATERAL_M] u stranu - ulazak se ne vraća ni kad koraci liče na hod uz zid. Teren 01.12.2026,
+     * glavni ulaz MI (ulazak po GPS-u kroz vrata): koraci u predvorju ~60° levo od stvarnog pravca (30.11. ~70° desno - kompas kod tih
+     * vrata), pa je posle 4 m ulazak vraćen ("uz zid"), a GPS je tada bio 7,7 m iza vrata, 0,6 m u stranu; korisnik je tačku vratio
+     * ručno. Od ulaza kampusa (OSM tačka, 3,3 m u stranu od vrata sa plana) je isti GPS bio 2,8 m u stranu.
+     */
+    private fun gpsGoesIn(check: EntryCheck): Boolean {
+        val fix = check.gps ?: return false
+        val inward = check.entrance.inward ?: return false
+        val door = graph.position(check.entrance.inside)
+        val depth = (fix.point.x - door.x) * inward.x + (fix.point.y - door.y) * inward.y
+        val lateral = abs((fix.point.x - door.x) * inward.y - (fix.point.y - door.y) * inward.x)
+        return depth >= GPS_DOOR_DEPTH_M && lateral <= GPS_DOOR_LATERAL_M &&
+            campus.building(check.entrance.inside.buildingId)?.contains(fix.point) == true
     }
 
     /** U zgradi: tačka na grafu na kraju hodnika (ulaz/prolaz), a korisnik ide dalje napolje -> prolaz. */

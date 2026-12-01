@@ -39,14 +39,17 @@ class ItcGraphTest {
         return hypot((pa.x - pb.x).toDouble(), (pa.y - pb.y).toDouble())
     }
 
-    /** Glavni ulaz na severu (OSM ulaz) i prolaz iz prizemlja u Amfiteatre; čvora K-Z-ITC više nema. */
+    /**
+     * Glavni ulaz na severu i prolaz iz prizemlja u Amfiteatre; čvora K-Z-ITC više nema. Od 01.12.2026 je ulaz kampusa na vratima sa
+     * evakuacionog plana (OSM ulaz je bio 3,8 m istočnije - tačka 4 m pored vrata sa plana nije ušla).
+     */
     @Test
     fun entranceAndPassage_linkedToCampus() {
         assertEquals(ItcPlan.ENTRANCE_ID, itc.entranceId)
         assertEquals(ItcPlan.ENTRANCE_ID, campus.building("ITC")!!.nodeId)
         assertEquals(ItcPlan.FLOORS.toList(), itc.floors)
         assertNull(graph.node("K-Z-ITC"))
-        assertTrue(distance("K-U-ITC-1", ItcPlan.ENTRANCE_ID) < 5.0)
+        assertTrue(distance("K-U-ITC-1", ItcPlan.ENTRANCE_ID) < 1.0)
         val passage = graph.neighbors("K-P-ITC-AMF").map { it.first.id }
         assertTrue(passage.toString(), passage.containsAll(listOf("ITC-0-PROLAZ-AMF", "AMF-0-PROLAZ-ITC")))
         assertTrue(distance("ITC-0-PROLAZ-AMF", "AMF-0-PROLAZ-ITC") < 5.0)
@@ -132,6 +135,25 @@ class ItcGraphTest {
         assertTrue(route.nodes.none { it.type == NodeType.STAZA })
         val usual = graph.route(AmfPlan.ENTRANCE_ID, room("ITCA1").id)!!.nodes.map { it.id }
         assertTrue(usual.toString(), usual.none { "S2" in it })
+    }
+
+    /**
+     * Hol istočno od stepeništa vodi do hodnika pod pravim uglom (I-III na x 186, P i suteren do prolaza na x 182), a vrata prvog
+     * toaleta su na njemu, ne kosa ivica sa kraja hola. Teren 01.12.2026 (ITC III): tačka je posle izlaska sa kraka ostala na vratima
+     * toaleta dok je korisnik išao u ITCA1, a ruta je sa vrha kraka vodila nazad do (159, 97), pa gore i istočno.
+     */
+    @Test
+    fun hallEastOfStairs_straightToCorridor() {
+        for (floor in 1..3) {
+            assertEquals(listOf("ITC-$floor-H186_97"), graph.neighbors("ITC-$floor-V186_101").map { it.first.id }.filter { it.contains("-H") })
+            val ids = graph.route("ITC-$floor-S-D", "ITC-$floor-H186_77")!!.nodes.map { it.id }
+            assertEquals(listOf("ITC-$floor-S-D", "ITC-$floor-H168_97", "ITC-$floor-H186_97", "ITC-$floor-H186_77"), ids)
+        }
+        val toItca1 = graph.route("ITC-3-S-D", room("ITCA1").id)!!.nodes.map { it.id }
+        assertTrue(toItca1.toString(), "ITC-3-H159_77" !in toItca1)
+        for (floor in listOf("m1", "0")) {
+            assertTrue(graph.neighbors("ITC-$floor-H168_97").any { it.first.id == "ITC-$floor-H182_97" })
+        }
     }
 
     @Test

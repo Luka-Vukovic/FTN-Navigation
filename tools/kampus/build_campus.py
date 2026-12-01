@@ -104,7 +104,10 @@ PASSAGES = [
 # Ulazi koji se koriste. int = OSM čvor entrance=*; (lat, lon) = tačka sa terenske mape,
 # lepi se na najbliži zid zgrade (OSM tu nema ulaz).
 ENTRANCES = {
-    "ITC": [2317759575],
+    # ITC: vrata sa evakuacionog plana prizemlja (build_itc.ENTRANCE (144, 0) preko smeštaja plana, 01.12.2026). OSM ulaz 2317759575
+    # je 3,8 m istočnije (x 182 na planu): GPS je kroz vrata ulazio na x ~165 (30.11.) i ~116 (01.12.), a 01.12. tačka 4 m zapadno od
+    # vrata sa plana nije ušla (ulaz u obrisu do 6 m od vrata - OSM ulaz je bio 8 m daleko) - korisnik je tačku u holu označio ručno.
+    "ITC": [(45.2465763, 19.8510444)],
     "NB": [11691291600],  # glavni ulaz, prema Trgu Dositeja Obradovića
     "KULA": [2317759457],
     # 2: ulaz GRID-a (Grafičko inženjerstvo i dizajn) sa zapada; označio korisnik na images/entrances 1.png

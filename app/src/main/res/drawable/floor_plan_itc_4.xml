@@ -43,11 +43,11 @@
         <!-- Stepeništa -->
         <path
             android:fillColor="#FFFFE0B2"
-            android:pathData="M159,100 L176,100 L176,133 L159,133 Z" />
+            android:pathData="M160,100 L176,100 L176,133 L160,133 Z" />
         <path
             android:strokeColor="#FF8D6E63"
             android:strokeWidth="0.8"
-            android:pathData="M159,103 H176 M159,106 H176 M159,109 H176 M159,112 H176 M159,115 H176 M159,118 H176 M159,121 H176 M159,124 H176 M159,127 H176 M159,130 H176" />
+            android:pathData="M160,103 H176 M160,106 H176 M160,109 H176 M160,112 H176 M160,115 H176 M160,118 H176 M160,121 H176 M160,124 H176 M160,127 H176 M160,130 H176" />
 
         <!-- Međupodesti -->
         <path

@@ -310,6 +310,31 @@ class PdrLocatorTest {
         assertEquals(PdrPlace("MI", 0), locator.place)
     }
 
+    /**
+     * Teren 01.12.2026 (MI, glavni ulaz, ITCS-RC -> MI A2-1): ulazak po GPS-u kroz vrata, pa koraci u predvorju ~60° levo od stvarnog
+     * pravca (kompas kod tih vrata; 30.11. ~70° desno) - posle 4 m ulazak je vraćen ("uz zid"), a GPS je tada bio 8 m iza vrata.
+     * Dok tačna lokacija ide kroz ta vrata dublje u zgradu, ulazak ostaje.
+     */
+    @Test
+    fun enteredThenSkewedSteps_gpsGoingIn_staysInside() {
+        val entrance = graph.position(node("K-U-MI-1"))
+        val inward = inwardOf("MI-0-ULAZ")
+        val start = PointM(entrance.x - inward.x * 6, entrance.y - inward.y * 6)
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply { setPosition(PdrPlace.CAMPUS, campusOffset(start)) }
+        val towardDoor = magneticAzimuth(start, entrance)
+        assertNotNull("nije ušao", (1..12).firstOrNull { locator.step(towardDoor, stepM) == PlaceReason.ULAZ })
+        val skewed = towardDoor - 60f
+        // Od vrata sa plana (ulaz kampusa MI je OSM tačka 3,3 m u stranu).
+        val door = graph.position(node("MI-0-ULAZ"))
+        val reasons = (1..10).mapNotNull { i ->
+            val gps = PointM(door.x + inward.x * (3 + i), door.y + inward.y * (3 + i))
+            locator.onGps(GpsFix(gps, 4f, elapsedNs = i * 1_000_000_000L), tracking = true)
+            locator.step(skewed, stepM)
+        }
+        assertTrue("$reasons", PlaceReason.NIJE_USAO !in reasons)
+        assertEquals(PdrPlace("MI", 0), locator.place)
+    }
+
     /** Ulazak pa hod hodnikom u zgradu (pravac ulaza) ostaje u zgradi. */
     @Test
     fun enteredThenWalkingIn_staysInside() {
@@ -3036,6 +3061,28 @@ class PdrLocatorTest {
         val reasons = recorded.mapNotNull { locator.walk("F", it) }
         assertEquals("$reasons", listOf(PlaceReason.STEPENICE), reasons)
         assertEquals(PdrPlace("F", 1), locator.place)
+    }
+
+    /**
+     * Teren 01.12.2026 (hod-20261201-113823, 389-402 s, ITCA1 -> ITCS-03): "Ovde sam" na međupodestu ITC III -> II (krak 0,92), pa okret
+     * udesno (188 -> 334°) i drugi krak naniže ka severu. Provera posle dodira je tražila pravac prvog kraka (180°) - "nije na kraku,
+     * nazad na sprat": tačka je hodala po III, a korisnik je sišao na II i tamo je označio ručno.
+     */
+    @Test
+    fun hereOnLanding_itcThird_turnToSecondFlight_descends() {
+        val recorded = timedSteps(
+            """
+            188|0.54|-1.49|391.19 212|0.70|-0.84|392.00 260|0.80|-0.09|392.61 288|0.45|-0.65|393.37 312|0.36|-0.23|394.21
+            334|0.80|-0.29|395.08 340|0.80|0.66|395.78 341|0.80|1.06|396.39 347|0.80|0.48|397.12 351|0.80|0.57|397.81
+            354|0.80|0.56|398.50 358|0.80|0.64|399.20
+            """,
+        )
+        val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply {
+            setPosition(PdrPlace("ITC", 3), Offset(0.48580867f, 0.64869106f), measure = false, timeNs = 389_580_000_000L)
+        }
+        val reasons = recorded.mapNotNull { locator.walk("ITC", it) }
+        assertEquals("$reasons", listOf(PlaceReason.STEPENICE), reasons)
+        assertEquals(PdrPlace("ITC", 2), locator.place)
     }
 
     /**

@@ -60,10 +60,19 @@ STAIRS_RECT = (142, 100, 176, 148)
 # Do 30.11.2026 pravougaonik bez krakova - korisnik: "promenio se sprat, ali se nije tačka kretala po stepenicama".
 STAIR_UP_FOOT = (150, 99)  # dno zapadnog kraka (naviše), u holu
 STAIR_DOWN_FOOT = (168, 99)  # dno istočnog kraka (naniže)
-FLIGHTS = Flights(up=(142, 100, 159, 133, 11), down=(159, 100, 176, 133, 11), landing=(142, 133, 176, 148),
+# Između krakova razmak 0,2 m kao na ostalim zgradama (F-blok) - korisnik (teren 01.12.2026): "Krak naviše je sa desne strane.
+# Možda treba nacrtati neku liniju između krakova" (crtež je bio jedno široko stepenište). Krak naviše je zapadni - desno kad
+# se iz hola gleda ka stepeništu; snimak 01.12. to potvrđuje (penjanje P -> III: jug, okret ulevo, sever; silazak: okret udesno).
+FLIGHTS = Flights(up=(142, 100, 158, 133, 11), down=(160, 100, 176, 133, 11), landing=(142, 133, 176, 148),
                   path=[STAIR_UP_FOOT, (150, 141), (168, 141), STAIR_DOWN_FOOT], floor_landing=True)
 # Hol ispred stepeništa: oba dna kraka se kače pravo naviše (pod pravim uglom), raskrsnica sa putem ka holu u (159, 97).
 STAIR_HALL = [(150, 97), (159, 97), (168, 97)]
+# Hol istočno od stepeništa (pred toaletima, otvoren ka hodniku): I-III do hodnika pravo naviše na x 186 (vrata prvog toaleta),
+# P i suteren do prolaza desno od stepeništa (x 182). Teren 01.12.2026 (ITC III, sa stepeništa ka ITCA1): bez toga su vrata
+# toaleta bila kosa ivica sa kraja hola (168, 97), tačka posle izlaska sa kraka je ostala na njima dok je korisnik išao ka
+# hodniku i u ITCA1 (1,8 m od vrha kraka - zato kasnije ni silazak nije počeo), a ruta je vodila nazad do (159, 97).
+HALL_EAST_UPPER = [(168, 97), (186, 97), (186, 77)]
+HALL_EAST_LOWER = [(168, 97), (182, 97)]
 CORRIDOR = (62, 92)  # hodnik I-III (y)
 ENTRANCE = (144, 0)  # glavni ulaz, prizemlje, sever
 PASSAGE_AMF = (168, 212)  # kraj prolaza ka Amfiteatrima (južni zid spojnog dela)
@@ -99,6 +108,7 @@ def floor_m1():
             [(159, 75), (159, 97)],  # ka stepeništu
             [(182, 75), (182, 134)],  # prolaz desno od stepeništa (toaleti)
             c["hall"],
+            HALL_EAST_LOWER,
         ],
         "corridors": [
             [(59, 60), (117, 60), (117, 45), (160, 45), (160, 56), (193, 56), (193, 45), (231, 45), (231, 88), (189, 88),
@@ -131,10 +141,15 @@ def floor_0():
         "outline": [rect_poly(*WALL), [(101, 148), (189, 148), (189, 161), (177, 161), (177, 212), (101, 212)]],
         "paths": [
             [(2, 75), (229, 75)],  # hodnik na zapadu i hol
-            [(144, 2), (144, 75)],  # od glavnog ulaza
+            # Od glavnog ulaza predvorjem pravo do hola ispred lifta i stepeništa (otvoren prostor x 117-176 do y 100). Replay 30.11.2026
+            # (posle pomeranja ulaza kampusa na vrata sa plana, 01.12.): korisnik pravo ka stepeništu, slobodna pozicija malo
+            # jugozapadno - tačka je skrenula u zapadni hodnik, pa je "propušteno skretanje" posle 5 m izabralo dugi ogranak na x 182
+            # (kratki ka holu na x 159 je samo 2,2 m) i odvelo je u prolaz ka Amfiteatrima umesto niz stepenište.
+            [(144, 2), (144, 75), (144, 97), (150, 97)],
             [(159, 75), (159, 97)],  # ka stepeništu
             [(182, 75), (182, 155), (168, 155), (168, 210)],  # ka klubu i prolazu u Amfiteatre
             c["hall"],
+            HALL_EAST_LOWER,
         ],
         "corridors": [
             [(0, 61), (117, 61), (117, 0), (231, 0), (231, 89), (189, 89), (189, 161), (177, 161), (177, 212),
@@ -172,7 +187,7 @@ def typical(floor):
     # Oznake sa vrata (teren 09.11.2026): sever 01-05 od zapada, istočna kolona 06 (sever) i 07, jug 08 (istok), 09, 10 (zapad).
     return {
         "title": f"{'I' * floor} sprat",
-        "paths": [[(2, 77), (283, 77)], [(159, 77), (159, 97)], c["hall"]],
+        "paths": [[(2, 77), (283, 77)], [(159, 77), (159, 97)], c["hall"], HALL_EAST_UPPER],
         "corridors": [[(0, y0), (285, y0), (285, y1), (226, y1), (226, 101), (116, 101), (116, y1), (0, y1)]],
         "rooms": [
             *[room(a, b, 0, y0, (d, y0), n) for n, (a, b, d) in enumerate(
@@ -196,7 +211,7 @@ def floor_3():
     tech["poly"] = [(232, 0), (274, 0), (232, 59)]
     return {
         "title": "III sprat",
-        "paths": [[(2, 77), (236, 77)], [(159, 77), (159, 97)], c["hall"]],
+        "paths": [[(2, 77), (236, 77)], [(159, 77), (159, 97)], c["hall"], HALL_EAST_UPPER],
         "corridors": [[(0, y0), (232, y0), (238, 59), (238, y1), (226, y1), (226, 101), (116, 101), (116, y1), (0, y1)]],
         "rooms": [
             # Oznake sa vrata (teren 09.11.2026): sever 301-304 od zapada, jug 308 (zapad), 307, 306.
