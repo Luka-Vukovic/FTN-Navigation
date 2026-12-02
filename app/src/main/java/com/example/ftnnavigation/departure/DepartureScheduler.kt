@@ -117,8 +117,8 @@ object DepartureScheduler {
             // (korisnik 23.11.; ni za budilnik Xiaomi kalendara koji stalno čeka u 00:00).
             val open = PendingIntent.getActivity(
                 context,
-                0,
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                MainActivity.REQUEST_ALARM_CLOCK,
+                MainActivity.openIntent(context),
                 PendingIntent.FLAG_IMMUTABLE,
             )
             alarms.setAlarmClock(AlarmManager.AlarmClockInfo(notifyAtMs, open), pending)

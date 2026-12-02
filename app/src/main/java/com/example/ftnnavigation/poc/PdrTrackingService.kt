@@ -55,10 +55,11 @@ class PdrTrackingService : Service() {
             NotificationChannel(CHANNEL_ID, getString(R.string.pdr_channel_name), NotificationManager.IMPORTANCE_LOW)
                 .apply { description = getString(R.string.pdr_channel_description) },
         )
+        // Dodir na obaveštenje praćenja ne sme da napravi aktivnost ponovo - praćenje je u njenom ViewModel-u (SINGLE_TOP, svoj requestCode).
         val open = PendingIntent.getActivity(
             this,
-            0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            MainActivity.REQUEST_TRACKING,
+            MainActivity.openIntent(this),
             PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL_ID)

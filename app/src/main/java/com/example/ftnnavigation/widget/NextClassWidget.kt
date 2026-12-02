@@ -208,8 +208,8 @@ class NextClassWidget : AppWidgetProvider() {
         }
 
         private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
-            context, 0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, MainActivity.REQUEST_WIDGET,
+            MainActivity.openIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 

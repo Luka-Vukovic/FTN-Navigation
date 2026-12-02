@@ -1,5 +1,6 @@
 package com.example.ftnnavigation
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -46,5 +47,18 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ROUTE_TO = "route_to"
+
+        // Svaki PendingIntent koji otvara aplikaciju ima svoj requestCode. Android PendingIntent-e poredi bez flagova i extras-a, pa su
+        // obaveštenje o polasku, obaveštenje praćenja, budilnik i widget sa istim (0) bili JEDAN PendingIntent: FLAG_UPDATE_CURRENT
+        // menja samo extras, flagovi ostaju od prvog. Teren 53 (02.12.2026, n-track): dodir na probno obaveštenje za vreme praćenja
+        // je nosio flagove obaveštenja praćenja (NEW_TASK | CLEAR_TOP, bez SINGLE_TOP) - aktivnost napravljena ponovo, praćenje izgubljeno.
+        const val REQUEST_DEPARTURE = 1
+        const val REQUEST_TRACKING = 2
+        const val REQUEST_ALARM_CLOCK = 3
+        const val REQUEST_WIDGET = 4
+
+        /** Otvara aplikaciju; već otvorena dobija [onNewIntent] i ne pravi se ponovo (praćenje i stanje Mape ostaju). */
+        fun openIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 }

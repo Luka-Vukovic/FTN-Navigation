@@ -80,11 +80,13 @@ object DepartureNotifications {
         val text = listOfNotNull(classLine, extras.getStringExtra(EXTRA_ROUTE)).joinToString("\n")
         // Dodir otvara Mapu sa rutom do mesta stavke (26.11.2026; ranije samo Početnu, pa još "Prikaži rutu").
         // SINGLE_TOP: otvorena aplikacija dobija onNewIntent umesto ponovnog pravljenja aktivnosti (praćenje ostaje).
-        val launch = Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val launch = MainActivity.openIntent(context)
         extras.getStringExtra(EXTRA_PLACE)?.let { launch.putExtra(MainActivity.EXTRA_ROUTE_TO, it) }
-        // UPDATE_CURRENT: isti requestCode za svako obaveštenje, a mesto se menja od stavke do stavke.
-        val open = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // UPDATE_CURRENT: isti requestCode za svako obaveštenje, a mesto se menja od stavke do stavke. Svoj requestCode - vidi
+        // MainActivity.REQUEST_DEPARTURE (sa 0 je dobijao flagove obaveštenja praćenja).
+        val open = PendingIntent.getActivity(
+            context, MainActivity.REQUEST_DEPARTURE, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_place)
             .setColor(context.getColor(R.color.ftn_teal))
