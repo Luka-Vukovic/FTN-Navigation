@@ -99,7 +99,9 @@ ROOMS_0 = (
     + [(rect(717.5, 781, -955, -792.5), "D", None), (rect(735, 772.5, -792.5, -763), "D", None)]
     # krilo Đ
     + [(rect(914, 1012, -1121, -1054), "Đ", None), (rect(914, 1012, -1054, -989), "Đ", None), (rect(914, 1012, -989, -892.5), "Đ", None),
-       (rect(914, 1012, -892.5, -859), "Đ", None), (rect(914, 1012, -859, -794), "Đ", None),
+       # Đ2 i Đ1 (indeksi 98, 99): na evakuacionom planu pregrada je na -859 (Đ2 3,4 m, Đ1 6,5 m), a korisnik je na licu mesta video obrnuto
+       # (teren 02.12.2026: "treba i obrnuti širine Đ1 i Đ2 prostorija") - pregrada na -827,5. Vrata ostaju sa plana (Đ2 -875, Đ1 -811,5).
+       (rect(914, 1012, -892.5, -827.5), "Đ", None), (rect(914, 1012, -827.5, -794), "Đ", None),
        ([(914, -794), (1012, -794), (1012, -730), (961, -730), (961, -764), (914, -764)], "Đ", None), (rect(914, 961, -764, -730), "Đ", None)]
     # dopuna 25.11.2026 (indeks 102): soba ispod stepeništa SG2 - korisnik obeležio G2-2; do tada deo predvorja
     + [(rect(457, 503, -904, -860), "G", None)]

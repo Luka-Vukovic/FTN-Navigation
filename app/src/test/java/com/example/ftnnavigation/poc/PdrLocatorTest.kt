@@ -3286,6 +3286,8 @@ class PdrLocatorTest {
     /**
      * Teren 31.10.2026, glavni ulaz FTN-a u NTP-u: koraci su kod vrata promašili pravac (~50°), a GPS je prošao kroz vrata (4,9 m
      * iza, 1,6 m u stranu, tačnost 5 m) - ulazak po GPS-u. GPS uz zid (plitko ili u stranu od vrata) nije ulazak.
+     * Teren 02.12.2026 (ITC glavni ulaz): GPS je liniju vrata prešao koso, ~7 m u stranu (zagladio skretanje sa staze uz fasadu),
+     * pa iza vrata išao njihovim pravcem - i to je ulazak (lokacije sa snimka, dubina / bočno).
      */
     @Test
     fun gpsThroughMainNtpDoor_enters_gpsAlongWall_doesNot() {
@@ -3296,13 +3298,20 @@ class PdrLocatorTest {
         val inward = PointM((next.x - inside.x) / len, (next.y - inside.y) / len)
         val side = PointM(inward.y, -inward.x)
         fun at(depth: Double, lateral: Double) = PointM(door.x + inward.x * depth + side.x * lateral, door.y + inward.y * depth + side.y * lateral)
-        for ((fixes, enters) in listOf(
-            listOf(at(1.0, 1.0), at(2.5, 1.2), at(4.3, 1.4)) to true,
-            listOf(at(1.0, -6.0), at(1.0, -2.0), at(1.0, 2.0), at(1.0, 6.0)) to false,
-            listOf(at(2.0, 5.0), at(3.5, 5.0), at(4.5, 5.0)) to false,
+        // ("Ovde sam" napolju, lokacije, ulazak). GPS daleko od označenog mesta se posle "Ovde sam" ne koristi - start je uz prvu lokaciju.
+        for ((start, fixes, enters) in listOf(
+            Triple(at(-2.0, 0.0), listOf(at(1.0, 1.0), at(2.5, 1.2), at(4.3, 1.4)), true),
+            Triple(at(-2.0, 0.0), listOf(at(1.0, -6.0), at(1.0, -2.0), at(1.0, 2.0), at(1.0, 6.0)), false),
+            Triple(at(-2.0, 0.0), listOf(at(2.0, 5.0), at(3.5, 5.0), at(4.5, 5.0)), false),
+            // Sa strane na kojoj je zid NTP-a ravan (na drugoj je ispred vrata uvučen deo zgrade).
+            Triple(
+                at(-5.0, -8.1),
+                listOf(at(-3.4, -8.1), at(-2.2, -7.7), at(-1.1, -7.3), at(0.1, -6.9), at(1.6, -5.7), at(3.1, -4.1), at(4.3, -2.9), at(5.7, -2.0)),
+                true,
+            ),
         )) {
             val locator = PdrLocator(graph, campus, declination, stairPaths, openAreas, spiralPaths).apply {
-                setPosition(PdrPlace.CAMPUS, campusOffset(at(-2.0, 0.0)))
+                setPosition(PdrPlace.CAMPUS, campusOffset(start))
             }
             val reasons = fixes.mapIndexedNotNull { i, p -> locator.onGps(GpsFix(p, 5f, elapsedNs = (i + 1) * 1_000_000_000L), tracking = true) }
             assertEquals("$fixes", if (enters) listOf(PlaceReason.ULAZ) else emptyList(), reasons)

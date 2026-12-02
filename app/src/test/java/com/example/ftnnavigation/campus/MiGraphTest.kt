@@ -55,7 +55,7 @@ class MiGraphTest {
 
     /**
      * Sve sale iz rasporeda su ucrtane (korisnik ih obeležio, 25.11.2026) i u svom su krilu. B1, B1-A, B1-B i D0 su u redu soba
-     * dugačkog dela uz krilo, D4-D u dogradnji uz krilo D, a A20 je kod krila Đ.
+     * dugačkog dela uz krilo, D4-D u dogradnji uz krilo D, a A20 je u uglu dugačkog dela uz hodnik D|Đ.
      */
     @Test
     fun scheduleRooms_inTheirWing() {
@@ -76,6 +76,26 @@ class MiGraphTest {
             val x = vx + target.node.x * vw
             assertTrue("$name x=$x", x in wing.first.toFloat()..wing.last.toFloat())
         }
+    }
+
+    /**
+     * Teren 02.12.2026 (korisnik, ispravka na snimku ekrana): A20 je soba dugačkog dela na uglu sa hodnikom D|Đ (x 911-976, y -730..-659),
+     * vrata na hodnik D|Đ - "Ovde sam" na A20 je bio na (897, -690). Prva soba krila Đ (do tada A20) nema oznaku, iza nje je Đ1, pa Đ2;
+     * Đ2 je šira od Đ1 (na evakuacionom planu obrnuto).
+     */
+    @Test
+    fun a20_atDjCorridorCorner_dj2WiderThanDj1() {
+        val (vx, vy, vw, vh) = listOf(-150f, -1140f, 1180f, 650f)  // build_mi.VIEWPORT
+        fun px(name: String) = room("MI $name").let { vx + it.x * vw to vy + it.y * vh }
+        val (ax, ay) = px("A20")
+        assertTrue("A20 x=$ax", ax in 911f..976f)
+        assertTrue("A20 y=$ay", ay in -730f..-659f)
+        val door = graph.neighbors(room("MI A20").id).single().first
+        assertEquals(-690f, vy + door.y * vh, 1f)
+        val (_, y1) = px("Đ1")
+        val (_, y2) = px("Đ2")
+        assertTrue("Đ1 y=$y1", y1 in -827.5f..-794f)
+        assertTrue("Đ2 y=$y2", y2 in -892.5f..-827.5f)
     }
 
     /** Sprat sale po stranici "MI prostorije" (korisnik, na licu mesta); 125 nije nađena - vodi u 125A. */

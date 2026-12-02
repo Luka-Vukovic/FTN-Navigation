@@ -281,10 +281,15 @@ private const val GPS_DOOR_DEPTH_M = 4.0
 private const val GPS_DOOR_LATERAL_M = 2.5
 private const val GPS_DOOR_POINT_M = 10.0
 
-/** ... i u poslednjih [GPS_DOOR_WINDOW_NS] lokacija na samim vratima (do [GPS_DOOR_AT_M] iza njih, do [GPS_DOOR_AT_LATERAL_M] u stranu). */
+/**
+ * ... i u poslednjih [GPS_DOOR_WINDOW_NS] lokacija na liniji vrata (do [GPS_DOOR_AT_M] iza njih, do [GPS_DOOR_AT_LATERAL_M] u stranu).
+ * Bočno je bilo 3 m: teren 02.12.2026, ITC glavni ulaz (NB 107 -> ITCS-01) - GPS (tačnost 3-4 m) je skretanje sa staze uz fasadu u
+ * vrata zagladio, liniju vrata prešao 6-8 m u stranu, pa 4-11 m iza vrata išao tačno njihovim pravcem (do 1 m u stranu); tačka je
+ * ušla kroz zid, Mapa nije prešla na ITC, korisnik je "Ovde sam" dodirnuo u predvorju.
+ */
 private const val GPS_DOOR_WINDOW_NS = 10_000_000_000L
 private const val GPS_DOOR_AT_M = 2.0
-private const val GPS_DOOR_AT_LATERAL_M = 3.0
+private const val GPS_DOOR_AT_LATERAL_M = 8.0
 
 /**
  * Ulazi bez ulaska po GPS-u kroz vrata: PASAŽ NTP-a je javni natkriveni prolaz kroz zgradu (GPS u njemu radi kao napolju, kroz
