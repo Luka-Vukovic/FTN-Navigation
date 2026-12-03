@@ -257,3 +257,35 @@ fun routeBetween(
     val from = if (fromRoom == null) NbPlan.ENTRANCE_ID else resolveTarget(fromRoom, graph, campus)?.node?.id
     return routeOrFallback(profile) { graph.route(from ?: return null, to.node.id, it) }
 }
+
+/**
+ * "Ovde sam" izborom prostorije (korisnik, 03.12.2026: "možda se neće svako odmah naći na mapi"): vrata sale [room] na koja
+ * se postavlja pozicija. Sala sa više vrata (204, A1...): vrata najbliža tački [near] (dosadašnja pozicija, relativno na plan;
+ * samo kad je na istom planu i spratu), inače prva. Sala bez čvora vrata (NTP-119, 122, 124, 223, 322 - vezane pravo za hodnik,
+ * 2-3,5 m od sredine sale) - tačka hodnika na koju je vezana; bez suseda - sama sala.
+ */
+fun roomDoor(graph: BuildingGraph, room: Node, near: Pair<Float, Float>? = null): Node {
+    val neighbors = graph.neighbors(room.id).map { it.first }.filter { it.buildingId == room.buildingId && it.floor == room.floor }
+    val doors = neighbors.filter { it.type == NodeType.VRATA }.ifEmpty { neighbors }
+    if (near == null) return doors.firstOrNull() ?: room
+    val scale = graph.placement(room.buildingId).scale
+    return doors.minByOrNull { d ->
+        val dx = (d.x - near.first) * scale.widthM
+        val dy = (d.y - near.second) * scale.heightM
+        dx * dx + dy * dy
+    } ?: room
+}
+
+/**
+ * Sale za izbor "gde si" ([roomDoor]): prvo sale prikazanog sprata prikazane zgrade ([buildingId], [floor]), pa ostale sale te
+ * zgrade, pa sve ostale; u svakoj grupi po nazivu. Bez prikazane zgrade (kampus) - sve po nazivu.
+ */
+fun roomsNearFirst(rooms: List<Node>, buildingId: String?, floor: Int?): List<String> =
+    rooms.filter { it.name != null }
+        .sortedWith(
+            compareBy<Node>(
+                { if (it.buildingId == buildingId && it.floor == floor) 0 else if (it.buildingId == buildingId) 1 else 2 },
+                { it.name },
+            ),
+        )
+        .map { it.name!! }

@@ -114,6 +114,7 @@ import com.example.ftnnavigation.campus.CampusData
 import com.example.ftnnavigation.campus.RouteTarget
 import com.example.ftnnavigation.campus.quickDestinations
 import com.example.ftnnavigation.campus.roomBuildingNames
+import com.example.ftnnavigation.campus.roomsNearFirst
 import com.example.ftnnavigation.campus.nextManeuver
 import com.example.ftnnavigation.campus.routeSteps
 import com.example.ftnnavigation.campus.StepKind
@@ -206,6 +207,7 @@ fun PocRoute(
         developerMode = viewModel.developerMode,
         routeBends = viewModel.routeBends,
         routeStairLegs = viewModel.routeStairLegs,
+        onRoomPicked = viewModel::setPositionAtRoom,
     )
 }
 
@@ -254,8 +256,12 @@ fun PocScreen(
     routeBends: Map<Pair<String, String>, Offset> = emptyMap(),
     /** Linija rute krakovima stepeništa do međupodesta, sve varijante ([stairLegVariants]). */
     routeStairLegs: Map<Pair<String, String>, List<List<PlanPoint>>> = emptyMap(),
+    /** "Ovde sam" izborom prostorije pored sebe (umesto dodira na mapi) - pozicija na vratima sale. */
+    onRoomPicked: (String) -> Unit = {},
 ) {
     var showDestinations by rememberSaveable { mutableStateOf(false) }
+    // "Ovde sam": izbor prostorije pored sebe umesto dodira na mapi.
+    var showRoomPicker by rememberSaveable { mutableStateOf(false) }
     var showSteps by rememberSaveable { mutableStateOf(false) }
     // Ruta se menja sa svakim korakom (PDR) - uputstvo i sledeći manevar na kartici uvek kreću od trenutne pozicije.
     // Uz stepenice i lift i onaj drugi pored njih (NTP), osim kad je promena sprata ograničena ("Bez stepenica", "Bez lifta").
@@ -388,7 +394,18 @@ fun PocScreen(
                 onTrackingToggle = onTrackingToggle,
                 onReset = onReset,
             ) {
-                if (destination != null) {
+                if (state.isPickingStart) {
+                    // Dok se označava pozicija: umesto odredišta izbor prostorije pored sebe (ko se ne nađe na mapi).
+                    OutlinedButton(
+                        onClick = { showRoomPicker = true },
+                        enabled = graph != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_meeting_room), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.poc_pick_room))
+                    }
+                } else if (destination != null) {
                     RouteCard(
                         destination = destination,
                         target = target,
@@ -430,6 +447,27 @@ fun PocScreen(
                 showDestinations = false
             },
             onDismiss = { showDestinations = false },
+        )
+    }
+    if (showRoomPicker && state.isPickingStart && graph != null && campus != null) {
+        // Samo sale (zgrada ili služba nije mesto za tačku), prvo sale prikazanog sprata; bez omiljenih (to su odredišta).
+        DestinationSheet(
+            buildings = emptyList(),
+            services = emptyList(),
+            rooms = remember(graph, mode, floor) { roomsNearFirst(graph.rooms, mode.building?.buildingId, floor) },
+            roomBuildings = remember(graph, campus) { roomBuildingNames(graph, campus) },
+            roomNodes = remember(graph) { graph.rooms.associateBy { it.name!! } },
+            favorites = emptyList(),
+            recents = emptyList(),
+            onToggleFavorite = {},
+            selected = null,
+            onSelect = { name ->
+                showRoomPicker = false
+                name?.let(onRoomPicked)
+            },
+            onDismiss = { showRoomPicker = false },
+            title = stringResource(R.string.poc_pick_room_title),
+            showFavorites = false,
         )
     }
     if (showSteps && route != null && campus != null) {
@@ -1174,6 +1212,8 @@ internal fun DestinationSheet(
     onDismiss: () -> Unit,
     title: String = stringResource(R.string.route_destinations_title),
     noneLabel: String? = null,
+    /** false - bez zvezdice uz stavke (izbor prostorije za "Ovde sam" nije izbor odredišta). */
+    showFavorites: Boolean = true,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val (quickFavorites, quickRecents) = remember(favorites, recents, buildings, services, rooms) {
@@ -1238,7 +1278,8 @@ internal fun DestinationSheet(
                             indoorBuilding(node.buildingId)?.let { stringResource(it.locationRes(), floorName(node.floor)) }
                         }
                         DestinationItem(
-                            destinationLabel(name), location, isSelected = name == selected, isFavorite = name in favorites,
+                            destinationLabel(name), location, isSelected = name == selected,
+                            isFavorite = (name in favorites).takeIf { showFavorites },
                             onClick = { onSelect(name) }, onToggleFavorite = { onToggleFavorite(name) },
                         )
                     }

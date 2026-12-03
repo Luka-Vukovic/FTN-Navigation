@@ -35,6 +35,7 @@ import com.example.ftnnavigation.campus.loadStairPaths
 import com.example.ftnnavigation.campus.offCampusPlaceOf
 import com.example.ftnnavigation.campus.resolveTarget
 import com.example.ftnnavigation.campus.roomBuildingNames
+import com.example.ftnnavigation.campus.roomDoor
 import com.example.ftnnavigation.campus.routeBetween
 import com.example.ftnnavigation.campus.crowdFactors
 import com.example.ftnnavigation.campus.toggled
@@ -972,6 +973,27 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
                 Toast.makeText(app, headingCheckText(app, check), Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /**
+     * "Ovde sam" izborom prostorije pored sebe (umesto dodira na mapi): pozicija na vratima sale [name] ([roomDoor]), na njenom
+     * spratu; Mapa prelazi tamo. Greška smera se ne meri ni uči - ne zna se koliko je korisnik daleko od vrata.
+     */
+    fun setPositionAtRoom(name: String) {
+        val locator = locator ?: return
+        val graph = graph ?: return
+        val room = graph.room(name) ?: return
+        val place = PdrPlace(room.buildingId, room.floor)
+        val near = state.rawPosition?.takeIf { state.pdrPlace == place }?.let { it.x to it.y }
+        val door = roomDoor(graph, room, near)
+        val before = locator.place
+        locator.setPosition(place, Offset(door.x, door.y), timeNs = SystemClock.elapsedRealtimeNanos(), learnHeading = false)
+        walkingDirection.nearStairs = locator.nearStairs
+        walkingDirection.onStairs = locator.onStairs
+        AppSettings.setStairTurns(getApplication(), locator.learnedStairTurns)
+        state = state.copy(isPickingStart = false, startReminder = !state.isTracking, liftPrompt = null, levelPrompt = null)
+        updatePosition(before, PlaceReason.SALA)
+        showPlace(door)
     }
 
     fun toggleSnapToGraph() {

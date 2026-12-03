@@ -432,6 +432,16 @@ class PdrLocatorReplayTest {
                         steps = 0
                         anchorKind = "RUCNO"
                         row(t, "L")
+                    } else if (reason == PlaceReason.SALA) {
+                        // Izbor prostorije pored sebe (od 03.12.2026): pozicija na vratima, bez merenja smera i bez reda u
+                        // `promasaji.csv` - ne zna se koliko je korisnik bio daleko od vrata.
+                        locator.setPosition(place, Offset(f[5].toFloat(), f[6].toFloat()), timeNs = t, learnHeading = false)
+                        direction?.nearStairs = locator.nearStairs
+                        direction?.onStairs = locator.onStairs
+                        log(t, "SALA ${place.buildingId} ${place.floor}")
+                        steps = 0
+                        anchorKind = "SALA"
+                        row(t, "L")
                     } else if (reason == PlaceReason.LIFT) {
                         // Telefon: vožnja ili izbor u pitanju (snimci do 08.10.2026: pitanje posle stajanja). Replay je već
                         // na tom spratu (sam prepoznao vožnju) - ništa; čeka pitanje - izbor; inače se postavlja kao telefon.

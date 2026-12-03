@@ -260,6 +260,40 @@ class CampusGraphTest {
         assertNull(placeLocation("Hodnik", graph, campus))
     }
 
+    /**
+     * "Ovde sam" izborom prostorije: tačka ide na vrata sale na njenom spratu; sala sa dvoja vrata (204) - vrata bliža dosadašnjoj
+     * poziciji. Sale bez čvora vrata (vezane pravo za hodnik) - tačka hodnika; takvih je samo pet, u NTP-u.
+     */
+    @Test
+    fun roomDoor_doorOfRoom_nearestOfTwo() {
+        val withoutDoor = graph.rooms.filter { roomDoor(graph, it).type != NodeType.VRATA }.mapNotNull { it.name }.sorted()
+        assertEquals(listOf("NTP-119", "NTP-122", "NTP-124", "NTP-223", "NTP-322"), withoutDoor)
+        for (room in graph.rooms) {
+            val door = roomDoor(graph, room)
+            assertTrue(room.name, door.id != room.id && graph.neighbors(room.id).any { it.first.id == door.id })
+            assertEquals(room.name, room.floor, door.floor)
+            assertEquals(room.name, room.buildingId, door.buildingId)
+        }
+        val room = graph.room("204")!!
+        val doors = graph.neighbors(room.id).map { it.first }.filter { it.type == NodeType.VRATA }
+        assertEquals(2, doors.size)
+        for (d in doors) assertEquals(d.id, roomDoor(graph, room, d.x to d.y).id)
+    }
+
+    /** Izbor prostorije pored sebe: prvo sale prikazanog sprata, pa ostale te zgrade, pa ostale; svaka sala jednom. */
+    @Test
+    fun roomsNearFirst_shownFloorThenBuildingThenRest() {
+        val names = roomsNearFirst(graph.rooms, "NTP", 3)
+        assertEquals(graph.rooms.size, names.size)
+        assertEquals(names.size, names.toSet().size)
+        val byName = graph.rooms.associateBy { it.name!! }
+        val groups = names.map { byName.getValue(it).let { n -> if (n.buildingId == "NTP" && n.floor == 3) 0 else if (n.buildingId == "NTP") 1 else 2 } }
+        assertEquals(groups.sorted(), groups)
+        assertTrue(names.indexOf("NTP-331") < names.indexOf("NTP-117"))
+        assertTrue(names.indexOf("NTP-117") < names.indexOf("204"))
+        assertEquals(graph.rooms.mapNotNull { it.name }.sorted(), roomsNearFirst(graph.rooms, null, null))
+    }
+
     /** Svaka sala iz rasporeda ima zgradu, osim onih za koje se zna da je ne znamo. */
     @Test
     fun allScheduleRooms_haveBuildingOrKnownUnknown() {

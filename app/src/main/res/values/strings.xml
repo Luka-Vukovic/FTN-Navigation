@@ -153,7 +153,10 @@
     <string name="route_floor_change_alt_stairs">ili stepenicama</string>
     <string name="building_with_floor">%1$s · %2$s</string>
     <string name="poc_hint_no_start">Dodirni „Ovde sam“ i označi gde si (napolju praćenje može i sa GPS-a)</string>
-    <string name="poc_hint_pick_start">Dodirni mapu na mestu gde stojiš</string>
+    <string name="poc_hint_pick_start">Dodirni mapu na mestu gde stojiš ili izaberi prostoriju pored sebe</string>
+    <!-- „Ovde sam“ bez dodira na mapi: izbor prostorije pored sebe, tačka ide na njena vrata. -->
+    <string name="poc_pick_room">Izaberi prostoriju pored sebe</string>
+    <string name="poc_pick_room_title">Pored koje prostorije si?</string>
     <string name="poc_hint_start_tracking">Praćenje nije uključeno - pritisni Start da tačka ide sa tobom</string>
     <string name="poc_hint_position_elsewhere">Pozicija je na planu: %1$s</string>
     <string name="poc_hint_position_outside">Pozicija je napolju (mapa kampusa)</string>

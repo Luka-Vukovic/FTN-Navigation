@@ -53,6 +53,12 @@ enum class PlaceReason {
     /** Korisnik je označio gde je (start ili rekalibracija). */
     RUCNO,
 
+    /**
+     * Korisnik je izabrao prostoriju pored sebe ("Ovde sam" bez dodira na mapi): pozicija na vratima sale ([PdrLocator.setPosition]
+     * bez merenja smera - ne zna se koliko je daleko od vrata stajao).
+     */
+    SALA,
+
     /** Sa kampusa kroz ulaz u zgradu sa planom. */
     ULAZ,
 
@@ -1853,9 +1859,16 @@ class PdrLocator(
      * Korisnik je označio gde je ([point] na planu [place]) - start ili rekalibracija. Vraća poređenje puta od
      * prethodnog sidra; null ako sidro nije na istom spratu (start, stepenice, prolaz). Pouzdano izmerena greška
      * se pamti kao zakrenutost zgrade (primenjuje se ako je [applyCorrection]). [measure] = false: samo pozicija, bez
-     * merenja smera i učenja (replay: START red snimka nije označavanje).
+     * merenja smera i učenja (replay: START red snimka nije označavanje). [learnHeading] = false: kao označavanje (i ispravka
+     * sprata), ali bez merenja i učenja greške smera - izbor prostorije pored sebe ([PlaceReason.SALA]) nije tačno mesto.
      */
-    fun setPosition(place: PdrPlace, point: Offset, measure: Boolean = true, timeNs: Long? = null): HeadingCheck? {
+    fun setPosition(
+        place: PdrPlace,
+        point: Offset,
+        measure: Boolean = true,
+        timeNs: Long? = null,
+        learnHeading: Boolean = true,
+    ): HeadingCheck? {
         // Označio je gde je - pitanje za lift i za nivo (ako čeka) više ne važi.
         clearLift()
         clearLevel()
@@ -1871,7 +1884,7 @@ class PdrLocator(
         }
         learnStairTurn(place)
         clearSpiral()
-        val check = checkHeading(place, point)
+        val check = if (learnHeading) checkHeading(place, point) else null
         if (check is HeadingCheck.Measured && check.reliable) {
             headingErrors.addLast(angleDiffDeg(check.errorDeg, 0f))
             if (headingErrors.size > SHARED_BIAS_SAMPLES) headingErrors.removeFirst()

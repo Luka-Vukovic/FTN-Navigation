@@ -626,6 +626,23 @@ class PdrLocatorTest {
         return setPosition(PdrPlace.CAMPUS, campusOffset(PointM(from.x + steps * stepM, from.y)))
     }
 
+    /**
+     * Izbor prostorije pored sebe ([PlaceReason.SALA], `learnHeading` = false): pozicija se postavlja, ali greška smera se ne meri
+     * ni uči - korisnik je bio "pored" sale, ne na vratima. Sledeće pravo označavanje meri od tog mesta.
+     */
+    @Test
+    fun roomPick_setsPosition_withoutLearningHeading() {
+        val locator = outdoorLocator()
+        repeat(20) { locator.step(east + 40f, stepM) }
+        val end = PointM(outdoor.x + 20 * stepM, outdoor.y)
+        assertNull(locator.setPosition(PdrPlace.CAMPUS, campusOffset(end), learnHeading = false))
+        assertNull(locator.headingErrorDeg)
+        assertEquals(0f, locator.headingBiasDeg, 0f)
+        assertEquals(campusOffset(end), locator.raw)
+        val again = locator.walkEastAndMark(end, 20, compassErrorDeg = 40f) as HeadingCheck.Measured
+        assertEquals(40f, again.errorDeg, 0.5f)
+    }
+
     /** Kompas zakrenut 40°: označavanje posle 16 m hoda meri grešku i ispravlja smer za dalje korake. */
     @Test
     fun recalibration_correctsHeadingBias() {
