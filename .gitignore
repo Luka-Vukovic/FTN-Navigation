@@ -41,6 +41,8 @@ __pycache__/
 /gps/
 # Snimci PDR senzora sa telefona (SensorRecorder) - za WalkingDirectionReplayTest
 /pdr/
+# Diplomski rad (šablon, tekst rada, materijali sa predmeta)
+/rad/
 
 # --- Claude Code ---
 CLAUDE.md
