@@ -76,6 +76,8 @@ import com.example.ftnnavigation.settings.FloorChange
 import com.example.ftnnavigation.settings.roundStepLength
 import com.example.ftnnavigation.settings.snapStepLength
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -571,8 +573,17 @@ class PocViewModel(application: Application) : AndroidViewModel(application) {
     val hereBuildingId: String?
         get() = state.pdrPlace.building?.buildingId?.takeIf { state.rawPosition != null } ?: currentBuilding?.id
 
-    /** Ruta do čvora [nodeId] odakle kreće i ruta na Mapi ([routeStart]); null dok se graf učitava ili puta nema. Računa se odmah. */
-    fun routeTo(nodeId: String): Route? = currentRouteInput(listOf(nodeId))?.let(::computeRoute)
+    /**
+     * Ruta do svakog od čvorova [nodeIds] odakle kreće i ruta na Mapi ([routeStart]); null - puta nema (ili se graf učitava). Zove se sa
+     * glavne niti (čita stanje), a računa van nje: do 16.12.2026 su se rute do ~40-160 slobodnih prostorija računale na glavnoj niti, pa
+     * je sa 8 zgrada u grafu Android javljao da aplikacija ne reaguje.
+     */
+    suspend fun routesTo(nodeIds: List<String>): Map<String, Route?> {
+        val input = currentRouteInput(emptyList()) ?: return emptyMap()
+        return withContext(Dispatchers.Default) {
+            nodeIds.map { id -> async { id to computeRoute(input.copy(targets = listOf(id))) } }.awaitAll().toMap()
+        }
+    }
 
     /**
      * Ulaz za rutu do [targets] (ili prvo do najbližeg od [exits]) iz trenutnog stanja: mesto polaska ([routeStart]), podešavanje sprata,

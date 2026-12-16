@@ -363,6 +363,17 @@ class BuildingGraph(
         val uncommon = profile.uncommonVerticals +
             profile.uncommonTransitVerticals.filter { it.substringBefore('/') != start.buildingId && it.substringBefore('/') != goal.buildingId }
         val uncommonEntrances = profile.uncommonEntranceBuildings - start.buildingId - goal.buildingId
+        // Najbolje vreme do čvora preko bilo kog stepeništa. Stanje sporije od njega za više od kazne koju bi drugo stanje najviše platilo
+        // na nastavku puta (promena stepeništa, i ulazak na ovo ako je retko) ne može dati bolju rutu, pa se ne širi. Bez toga se svaki čvor
+        // širio za svako stepenište i lift posebno: 45-95 ms po ruti sa 8 zgrada, lista slobodnih prostorija 3-27 s (16.12.2026). Spojni
+        // prolaz se ne odbacuje - nastavak puta sa njega zavisi i od zgrade iz koje se došlo.
+        val bestAtNode = hashMapOf(fromId to 0.0)
+        fun isDominated(node: Node, vertical: String?, g: Double): Boolean {
+            if (node.type == NodeType.PROLAZ) return false
+            val reached = bestAtNode[node.id] ?: return false
+            val slack = profile.stairwellChangeSec + (if (vertical != null && vertical in uncommon) profile.uncommonVerticalSec else 0.0)
+            return g > reached + slack
+        }
 
         while (open.isNotEmpty()) {
             val (_, g, state) = open.poll()!!
@@ -376,6 +387,7 @@ class BuildingGraph(
             val node = byId.getValue(id)
             // Sala nije usputni čvor (ni sala sa dva ulaza, npr. 205, ni amfiteatar sa zadnjim vratima).
             if (node.type == NodeType.PROSTORIJA && id != fromId) continue
+            if (isDominated(node, state.vertical, g)) continue
             // Spojnim prolazom (čvor kampusa između dve zgrade) se ne vraća u zgradu iz koje je došao: trem Kule vodi na
             // oba nivoa AMF-a, a pasarela na oba nivoa F-a - to bi bila promena sprata bez stepenica, sa obilaskom do
             // težišta prolaza (sa kaznom za drugo stepenište ruta AMF −1 -> F 208 je tako išla kroz trem).
@@ -393,8 +405,9 @@ class BuildingGraph(
                     (if (uncommonEntrances.isNotEmpty() && throughEntrance(node, next, uncommonEntrances)) profile.uncommonEntranceSec else 0.0)
                 val nextState = SearchState(next.id, vertical)
                 val nextG = g + step + penalty
-                if (nextG < (best[nextState] ?: Double.POSITIVE_INFINITY)) {
+                if (nextG < (best[nextState] ?: Double.POSITIVE_INFINITY) && !isDominated(next, vertical, nextG)) {
                     best[nextState] = nextG
+                    if (nextG < (bestAtNode[next.id] ?: Double.POSITIVE_INFINITY)) bestAtNode[next.id] = nextG
                     seconds[nextState] = seconds.getValue(state) + step
                     cameFrom[nextState] = state
                     open += Triple(nextG + heuristic(next, goal, profile), nextG, nextState)

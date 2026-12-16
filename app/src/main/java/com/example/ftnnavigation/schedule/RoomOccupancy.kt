@@ -22,7 +22,10 @@ data class RoomSlot(
 )
 
 /** Prostorija slobodna po rasporedu: do [until] (početak sledećeg časa); null = do kraja dana. */
-data class FreeRoom(val name: String, val until: LocalTime?)
+data class FreeRoom(val name: String, val until: LocalTime?) {
+    /** Slobodna bar još [minutes] minuta od [time]. */
+    fun isFreeFor(minutes: Long, time: LocalTime): Boolean = until == null || Duration.between(time, until).toMinutes() >= minutes
+}
 
 sealed interface RoomStatus {
     /** Zauzeta do [until] (kraj niza časova koji se nastavljaju jedan na drugi). */
@@ -70,8 +73,7 @@ class RoomSchedule(data: ScheduleData, val calendar: AcademicCalendar) {
         val time = now.toLocalTime()
         return rooms.filter(::hasClasses).mapNotNull { room ->
             val status = roomStatus(on(room, now.toLocalDate()), time) as? RoomStatus.Free ?: return@mapNotNull null
-            val until = status.until
-            FreeRoom(room, until).takeIf { until == null || Duration.between(time, until).toMinutes() >= minMinutes }
+            FreeRoom(room, status.until).takeIf { it.isFreeFor(minMinutes, time) }
         }
     }
 

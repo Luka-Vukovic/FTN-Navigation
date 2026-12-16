@@ -201,7 +201,7 @@ fun FtnApp(routeRequest: String? = null, onRouteRequestHandled: () -> Unit = {})
                         graph = graph,
                         campus = campus,
                         routeStart = mapViewModel.routeStart,
-                        routeTo = mapViewModel::routeTo,
+                        routesTo = mapViewModel::routesTo,
                         onRoute = { node, label ->
                             nearbyKind = null
                             mapViewModel.selectPlace(node, label)
@@ -215,7 +215,7 @@ fun FtnApp(routeRequest: String? = null, onRouteRequestHandled: () -> Unit = {})
                         graph = graph,
                         schedule = roomSchedule,
                         hereBuildingId = mapViewModel.hereBuildingId,
-                        routeTo = mapViewModel::routeTo,
+                        routesTo = mapViewModel::routesTo,
                         onRoute = {
                             showFreeRooms = false
                             mapViewModel.selectDestination(it)

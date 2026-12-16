@@ -43,7 +43,7 @@ data class NearbyPlace(val node: Node, val route: Route)
 /**
  * Sva mesta vrste [kind], po vremenu hoda - najbliže prvo. [routeTo] je ruta od trenutnog polaska (kao ruta na Mapi:
  * pozicija, GPS ili glavni ulaz, po podešavanju sprata). Mesta do kojih puta nema se izostavljaju. Po jedan A* do
- * svakog mesta (do ~40 toaleta; ~0,1 ms po ruti na računaru) - isti put kao ruta koja se posle crta.
+ * svakog mesta (do ~60 toaleta; ~4 ms po pretrazi na računaru, zato se rute računaju van glavne niti) - isti put kao ruta koja se posle crta.
  */
 fun nearestPlaces(kind: PlaceKind, graph: BuildingGraph, campus: CampusData, routeTo: (String) -> Route?): List<NearbyPlace> =
     graph.nodes.filter { placeKindOf(it, campus) == kind }

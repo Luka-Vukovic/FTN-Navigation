@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -17,7 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,6 +33,7 @@ import com.example.ftnnavigation.campus.OpenStatus
 import com.example.ftnnavigation.campus.PlaceKind
 import com.example.ftnnavigation.campus.ROOM_HOURS
 import com.example.ftnnavigation.campus.nearestPlaces
+import com.example.ftnnavigation.campus.placeKindOf
 import com.example.ftnnavigation.graph.BuildingGraph
 import com.example.ftnnavigation.graph.Node
 import com.example.ftnnavigation.graph.Route
@@ -53,7 +55,7 @@ internal fun placeLabel(node: Node, campus: CampusData): String =
         ?: stringResource(if (node.amenity == AMENITY_UCENJE) R.string.place_study_table else R.string.place_kind_toalet)
 
 /**
- * Mesta vrste [kind] po vremenu hoda odakle kreće ruta na Mapi ([routeTo], [routeStart]) - najbliže prvo, uz zgradu,
+ * Mesta vrste [kind] po vremenu hoda odakle kreće ruta na Mapi ([routesTo],[routeStart]) - najbliže prvo, uz zgradu,
  * sprat i radno vreme (gde se zna). Dodir -> ruta do tog mesta ([onRoute]: čvor i naziv za baner).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,11 +65,16 @@ internal fun NearestPlaceSheet(
     graph: BuildingGraph,
     campus: CampusData,
     routeStart: RouteStart,
-    routeTo: (String) -> Route?,
+    routesTo: suspend (List<String>) -> Map<String, Route?>,
     onRoute: (Node, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val places = remember(kind, graph, campus) { nearestPlaces(kind, graph, campus, routeTo) }
+    // Van glavne niti, kao slobodne prostorije; null - računanje traje.
+    val computed by produceState<List<NearbyPlace>?>(null, kind, graph, campus) {
+        val routes = routesTo(graph.nodes.filter { placeKindOf(it, campus) == kind }.map { it.id })
+        value = nearestPlaces(kind, graph, campus) { routes[it] }
+    }
+    val places = computed.orEmpty()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState()) {
         Column(Modifier.navigationBarsPadding()) {
             Text(
@@ -88,7 +95,9 @@ internal fun NearestPlaceSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp).padding(top = 2.dp, bottom = 8.dp),
             )
-            if (places.isEmpty()) {
+            if (computed == null) {
+                CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(32.dp))
+            } else if (places.isEmpty()) {
                 Text(
                     stringResource(R.string.nearby_none),
                     style = MaterialTheme.typography.bodyMedium,

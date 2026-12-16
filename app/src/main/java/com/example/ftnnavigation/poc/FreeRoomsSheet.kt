@@ -3,6 +3,7 @@ package com.example.ftnnavigation.poc
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -22,7 +24,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +42,9 @@ import com.example.ftnnavigation.schedule.RoomSchedule
 import com.example.ftnnavigation.schedule.TIME_FORMAT
 import com.example.ftnnavigation.schedule.dayNotes
 import com.example.ftnnavigation.schedule.rememberNow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.temporal.ChronoUnit
 
 /** Izbor "slobodna još bar": minuti. */
 private val MIN_FREE_OPTIONS = listOf(15L, 30L, 60L, 120L)
@@ -50,7 +55,7 @@ private data class FreeRoomOption(val room: FreeRoom, val node: Node, val route:
 
 /**
  * Prostorije koje su po rasporedu nastave sada slobodne bar još izabrano vreme (samo prostorije iz rasporeda), po
- * vremenu hoda odavde ([routeTo] - kao ruta na Mapi), sa izborom zgrade (podrazumevano [hereBuildingId] - zgrada u
+ * vremenu hoda odavde ([routesTo] - kao ruta na Mapi), sa izborom zgrade (podrazumevano [hereBuildingId] - zgrada u
  * kojoj je korisnik). Napomena: slobodna po rasporedu ne znači i stvarno dostupna. Dodir -> ruta ([onRoute]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,24 +64,32 @@ internal fun FreeRoomsSheet(
     graph: BuildingGraph,
     schedule: RoomSchedule,
     hereBuildingId: String?,
-    routeTo: (String) -> Route?,
+    routesTo: suspend (List<String>) -> Map<String, Route?>,
     onRoute: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val now by rememberNow()
+    val exactNow by rememberNow()
+    val now = exactNow.truncatedTo(ChronoUnit.MINUTES)
     var minMinutes by rememberSaveable { mutableStateOf(DEFAULT_MIN_FREE) }
     var building by rememberSaveable { mutableStateOf(hereBuildingId?.takeIf { indoorBuilding(it) != null }) }
     val today = now.toLocalDate()
     val known = schedule.knows(today)
-    // Sve slobodne (svih zgrada) sa rutom; računa se jednom u minuti i pri promeni izbora - A* do ~100 sala.
-    val all = remember(now, minMinutes, graph, schedule) {
-        if (!known) return@remember emptyList()
+    // Sve slobodne (svih zgrada) sa rutom; računa se van glavne niti, jednom u minuti - A* do ~160 sala (null - prvo računanje traje).
+    // Izbor trajanja samo filtrira gotovu listu.
+    val options by produceState<List<FreeRoomOption>?>(null, now, graph, schedule) {
         val rooms = graph.rooms.filter { it.name != null }.associateBy { it.name!! }
-        schedule.freeRooms(rooms.keys.sorted(), now, minMinutes).map {
+        val free = if (known) {
+            withContext(Dispatchers.Default) { schedule.freeRooms(rooms.keys.sorted(), now, MIN_FREE_OPTIONS.min()) }
+        } else {
+            emptyList()
+        }
+        val routes = routesTo(free.map { rooms.getValue(it.name).id })
+        value = free.map {
             val node = rooms.getValue(it.name)
-            FreeRoomOption(it, node, routeTo(node.id))
+            FreeRoomOption(it, node, routes[node.id])
         }.sortedBy { it.route?.durationSec ?: Double.MAX_VALUE }
     }
+    val all = options.orEmpty().filter { it.room.isFreeFor(minMinutes, now.toLocalTime()) }
     val buildings = INDOOR_BUILDINGS.filter { b -> all.any { it.node.buildingId == b.buildingId } }.map { it.buildingId }
     val shownBuilding = building?.takeIf { it in buildings }
     val shown = all.filter { shownBuilding == null || it.node.buildingId == shownBuilding }
@@ -140,7 +153,11 @@ internal fun FreeRoomsSheet(
                 }
             }
             LazyColumn(Modifier.weight(1f)) {
-                if (known && shown.isEmpty()) {
+                if (options == null) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    }
+                } else if (known && shown.isEmpty()) {
                     item {
                         Text(
                             stringResource(R.string.free_rooms_none, durationLabel(minMinutes)),
